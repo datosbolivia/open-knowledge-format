@@ -28,8 +28,8 @@ En lugar de depender de configuraciones externas o código ad-hoc fuera del cat�
 El conector puede ser invocado directamente por analistas o agentes autónomos utilizando el CLI `okf` con seguimiento de procedencia y linaje criptográfico (SHA-256):
 
 ```bash
-# Búsqueda y cosecha hacia un directorio de bundles
-okf run connectors/ckan/read_ckan.py --target "ckan:datos_gob_bo" -- \
+# Búsqueda y cosecha hacia un directorio de bundles (flags de okf antes del script)
+okf run -target "ckan:datos_gob_bo" connectors/ckan/read_ckan.py \
   --url https://datos.gob.bo \
   --query "presupuesto" \
   --limit 5 \

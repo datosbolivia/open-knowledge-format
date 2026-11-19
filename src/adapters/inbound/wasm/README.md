@@ -13,7 +13,10 @@ Mounted via inline `js.FuncOf(...)` closures on `js.Global().Set("DataMesh", dat
 - **`DataMesh.query(resourceURI: string, optionsJSON?: string): Promise<QueryResult>`** (`[main_wasm.go:main]`)
 - **`DataMesh.executeSQL(sqlQuery: string, optionsJSON?: string): Promise<QueryResult>`** (`[main_wasm.go:main]`)
 - **`DataMesh.validate(target?: string): Promise<ValidationReport>`** (`[main_wasm.go:main]`)
+- **`DataMesh.translate(content: string, targetFormat: string, sourceFormat?: string): Promise<string>`** (`[main_wasm.go:main]`) — Bijectively translates `W3C + _extras` manifests in the browser.
 - **`DataMesh.getConfig(): Config`** (synchronous, `[main_wasm.go:main]`)
+
+*(Also exposed on `globalThis.OKF` as an alias for `globalThis.DataMesh`.)*
 
 ## Invariants
 

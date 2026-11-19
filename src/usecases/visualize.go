@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/datosbolivia/open-knowledge-format/src/domain"
 	"gopkg.in/yaml.v3"
 )
 
@@ -18,35 +18,36 @@ import (
 var vizAssets embed.FS
 
 var (
-	linkRegex = regexp.MustCompile(`\]\(([^)\s]+\.md)(?:#[A-Za-z0-9_\-]*)?\)`)
 	typePalette = map[string]string{
-		"BigQuery Dataset": "#8b5cf6",
-		"BigQuery Table":   "#3b82f6",
-		"Reference":        "#10b981",
-		"dcat:Dataset":     "#3b82f6",
-		"dcat:DataService": "#f59e0b",
-		"dcat:Distribution": "#10b981",
+		"BigQuery Dataset":   "#8b5cf6",
+		"BigQuery Table":     "#3b82f6",
+		"Reference":          "#10b981",
+		"dcat:Dataset":       "#3b82f6",
+		"dcat:DataService":   "#f59e0b",
+		"dcat:Distribution":  "#10b981",
 		"dcat:CatalogRecord": "#8b5cf6",
 	}
 	defaultNodeColor = "#94a3b8"
 )
 
 type ConceptNode struct {
-	ID          string                 `json:"id"`
-	Label       string                 `json:"label"`
-	Type        string                 `json:"type"`
-	Description string                 `json:"description"`
-	Resource    string                 `json:"resource"`
-	Tags        []string               `json:"tags"`
-	Status      string                 `json:"status"`
-	Generated   map[string]interface{} `json:"generated"`
-	Verified    []interface{}          `json:"verified"`
-	StaleAfter  string                 `json:"stale_after"`
-	Sources     []interface{}          `json:"sources"`
-	TrustTier   string                 `json:"trust_tier"`
-	Stale       bool                   `json:"stale"`
-	Color       string                 `json:"color"`
-	Size        int                    `json:"size"`
+	ID                 string                 `json:"id"`
+	Label              string                 `json:"label"`
+	Type               string                 `json:"type"`
+	Description        string                 `json:"description"`
+	Resource           string                 `json:"resource"`
+	Tags               []string               `json:"tags"`
+	Status             string                 `json:"status"`
+	Generated          map[string]interface{} `json:"generated"`
+	Verified           []interface{}          `json:"verified"`
+	StaleAfter         string                 `json:"stale_after"`
+	Sources            []interface{}          `json:"sources"`
+	TrustTier          string                 `json:"trust_tier"`
+	AuthenticityStatus string                 `json:"authenticity_status"`
+	InternalLinks      map[string]string      `json:"internal_links,omitempty"`
+	Stale              bool                   `json:"stale"`
+	Color              string                 `json:"color"`
+	Size               int                    `json:"size"`
 }
 
 type CytoscapeNode struct {
@@ -98,6 +99,8 @@ func (uc *VisualizeUseCase) Generate(bundleRoot string, outPath string, bundleNa
 		bundleName = filepath.Base(absRoot)
 	}
 
+	trustedKeys := loadBundleTrustAnchors(absRoot)
+
 	type conceptEntry struct {
 		node    ConceptNode
 		body    string
@@ -109,37 +112,41 @@ func (uc *VisualizeUseCase) Generate(bundleRoot string, outPath string, bundleNa
 
 	err = filepath.WalkDir(absRoot, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
+			if d != nil && d.IsDir() && strings.HasPrefix(d.Name(), ".") && d.Name() != "." {
+				return filepath.SkipDir
+			}
 			return walkErr
 		}
-		if !strings.HasSuffix(d.Name(), ".md") || d.Name() == "index.md" {
+		if !strings.HasSuffix(strings.ToLower(d.Name()), ".md") || domain.IsSystemBundleMarkdown(d.Name()) {
 			return nil
 		}
 
-		relPath, err := filepath.Rel(absRoot, path)
-		if err != nil {
+		relPath, relErr := filepath.Rel(absRoot, path)
+		if relErr != nil {
 			return nil
 		}
 
-		conceptID := strings.TrimSuffix(relPath, ".md")
-		conceptID = filepath.ToSlash(conceptID)
+		relSlash := filepath.ToSlash(relPath)
+		conceptID := relSlash[:len(relSlash)-len(filepath.Ext(relSlash))]
 
-		contentBytes, err := os.ReadFile(path)
-		if err != nil {
+		contentBytes, readErr := os.ReadFile(path)
+		if readErr != nil {
 			return nil
 		}
+		rawContent := string(contentBytes)
 
-		parts := strings.Split(string(contentBytes), "---")
-		if len(parts) < 3 {
+		fmText, bodyRaw, hasFM := domain.SplitConceptDocument(rawContent)
+		if !hasFM {
 			return nil
 		}
+		bodyText := strings.TrimSpace(bodyRaw)
 
-		fmText := parts[1]
-		bodyText := strings.TrimSpace(strings.Join(parts[2:], "---"))
-
-		var fm map[string]interface{}
-		if err := yaml.Unmarshal([]byte(fmText), &fm); err != nil {
+		var rawFM map[string]interface{}
+		if yaml.Unmarshal([]byte(fmText), &rawFM) != nil {
 			return nil
 		}
+		normAny := domain.NormalizeYAMLValue(domain.NormalizeW3CFrontmatterMap(rawFM))
+		fm, _ := normAny.(map[string]interface{})
 		if fm == nil {
 			fm = make(map[string]interface{})
 		}
@@ -149,7 +156,7 @@ func (uc *VisualizeUseCase) Generate(bundleRoot string, outPath string, bundleNa
 		desc := getString(fm, "description", "")
 		res := getString(fm, "resource", "")
 		status := getString(fm, "status", "stable")
-		staleAfter := getString(fm, "stale_after", "")
+		staleAfter := domain.FormatFlexibleTimestamp(fm["stale_after"])
 
 		var tags []string
 		if rawTags, ok := fm["tags"].([]interface{}); ok {
@@ -158,11 +165,9 @@ func (uc *VisualizeUseCase) Generate(bundleRoot string, outPath string, bundleNa
 			}
 		}
 
-		var genMap map[string]interface{}
+		genMap := make(map[string]interface{})
 		if gm, ok := fm["generated"].(map[string]interface{}); ok {
 			genMap = gm
-		} else {
-			genMap = make(map[string]interface{})
 		}
 
 		var verifiedList []interface{}
@@ -179,13 +184,13 @@ func (uc *VisualizeUseCase) Generate(bundleRoot string, outPath string, bundleNa
 			sourcesList = []interface{}{sMap}
 		}
 
-		// Trust tier
+		// Axis 1: Canonical epistemic trust_tier (§5.3)
 		tier := "unverified"
 		if len(verifiedList) > 0 {
 			hasHuman := false
 			for _, v := range verifiedList {
 				if vm, ok := v.(map[string]interface{}); ok {
-					if by, ok := vm["by"].(string); ok && strings.HasPrefix(by, "human:") {
+					if by, ok := vm["by"].(string); ok && strings.HasPrefix(strings.TrimSpace(by), "human:") {
 						hasHuman = true
 						break
 					}
@@ -198,13 +203,20 @@ func (uc *VisualizeUseCase) Generate(bundleRoot string, outPath string, bundleNa
 			}
 		}
 
-		// Stale check
+		// Axis 2: Orthogonal cryptographic authenticity_status (§7, W3C eddsa-jcs-2022)
+		var sigs []domain.Signature
+		if rawSigs, ok := fm["signatures"]; ok && rawSigs != nil {
+			if sb, mErr := json.Marshal(rawSigs); mErr == nil {
+				_ = json.Unmarshal(sb, &sigs)
+			}
+		}
+		authStatus, _ := domain.EvaluateAuthenticityStatus(rawContent, sigs, trustedKeys)
+
+		// Staleness check (supports RFC3339, YYYY-MM-DD, and time.Time decoded values)
 		isStale := false
-		if staleAfter != "" && strings.Contains(staleAfter, "T") {
-			if t, err := time.Parse(time.RFC3339, staleAfter); err == nil {
-				if time.Now().UTC().After(t) {
-					isStale = true
-				}
+		if staleAfter != "" {
+			if parsedT, ok := domain.ParseFlexibleTimestamp(staleAfter); ok && !time.Now().UTC().Before(parsedT) {
+				isStale = true
 			}
 		}
 
@@ -218,39 +230,34 @@ func (uc *VisualizeUseCase) Generate(bundleRoot string, outPath string, bundleNa
 			size = 90
 		}
 
-		// Extract links in body
+		// Pre-resolve internal Markdown links (both /root.md and relative ../doc.md#frag) in Go for viz.js
 		var links []string
-		docDir := filepath.Dir(path)
-		for _, match := range linkRegex.FindAllStringSubmatch(bodyText, -1) {
-			if len(match) > 1 {
-				target := match[1]
-				if strings.Contains(target, "://") || strings.HasPrefix(target, "/") {
-					continue
-				}
-				targetAbs := filepath.Join(docDir, target)
-				if relToRoot, err := filepath.Rel(absRoot, targetAbs); err == nil {
-					cleanRel := strings.TrimSuffix(filepath.ToSlash(relToRoot), ".md")
-					links = append(links, cleanRel)
-				}
+		internalLinks := make(map[string]string)
+		for _, rawHref := range domain.ExtractMarkdownLinkTargets(bodyText) {
+			if _, targetID, _, ok := domain.ResolveBundleMarkdownLink(absRoot, path, rawHref); ok {
+				links = append(links, targetID)
+				internalLinks[rawHref] = targetID
 			}
 		}
 
 		node := ConceptNode{
-			ID:          conceptID,
-			Label:       title,
-			Type:        cType,
-			Description: desc,
-			Resource:    res,
-			Tags:        tags,
-			Status:      status,
-			Generated:   genMap,
-			Verified:    verifiedList,
-			StaleAfter:  staleAfter,
-			Sources:     sourcesList,
-			TrustTier:   tier,
-			Stale:       isStale,
-			Color:       color,
-			Size:        size,
+			ID:                 conceptID,
+			Label:              title,
+			Type:               cType,
+			Description:        desc,
+			Resource:           res,
+			Tags:               tags,
+			Status:             status,
+			Generated:          genMap,
+			Verified:           verifiedList,
+			StaleAfter:         staleAfter,
+			Sources:            sourcesList,
+			TrustTier:          tier,
+			AuthenticityStatus: string(authStatus),
+			InternalLinks:      internalLinks,
+			Stale:              isStale,
+			Color:              color,
+			Size:               size,
 		}
 
 		entries = append(entries, conceptEntry{node: node, body: bodyText, linksTo: links})
@@ -261,6 +268,10 @@ func (uc *VisualizeUseCase) Generate(bundleRoot string, outPath string, bundleNa
 		return nil, fmt.Errorf("failed walking bundle: %w", err)
 	}
 
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].node.ID < entries[j].node.ID
+	})
+
 	var nodes []CytoscapeNode
 	var edges []CytoscapeEdge
 	bodies := make(map[string]string)
@@ -268,6 +279,12 @@ func (uc *VisualizeUseCase) Generate(bundleRoot string, outPath string, bundleNa
 	seenEdges := make(map[string]bool)
 
 	for _, e := range entries {
+		// Prune internalLinks whose target concept is absent from bundle
+		for href, targetID := range e.node.InternalLinks {
+			if !conceptIDs[targetID] {
+				delete(e.node.InternalLinks, href)
+			}
+		}
 		nodes = append(nodes, CytoscapeNode{Data: e.node})
 		bodies[e.node.ID] = e.body
 		typeSet[e.node.Type] = true
@@ -352,9 +369,26 @@ func (uc *VisualizeUseCase) Generate(bundleRoot string, outPath string, bundleNa
 	}, nil
 }
 
+func loadBundleTrustAnchors(bundleRoot string) []string {
+	raw, err := os.ReadFile(filepath.Join(bundleRoot, "trust.yaml"))
+	if err != nil {
+		return nil
+	}
+	var doc struct {
+		TrustedKeys []string `yaml:"trusted_keys"`
+	}
+	if yaml.Unmarshal(raw, &doc) != nil {
+		return nil
+	}
+	return doc.TrustedKeys
+}
+
 func getString(m map[string]interface{}, key string, def string) string {
 	if val, ok := m[key]; ok && val != nil {
-		return fmt.Sprint(val)
+		s := domain.FormatFlexibleTimestamp(val)
+		if s != "" {
+			return s
+		}
 	}
 	return def
 }

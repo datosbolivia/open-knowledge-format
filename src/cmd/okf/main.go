@@ -5,36 +5,52 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/datosbolivia/open-knowledge-format/src/adapters/inbound/httpserver"
+	"github.com/datosbolivia/open-knowledge-format/src/adapters/outbound/config"
+	"github.com/datosbolivia/open-knowledge-format/src/adapters/outbound/engine"
 	"github.com/datosbolivia/open-knowledge-format/src/adapters/outbound/manifests"
+	"github.com/datosbolivia/open-knowledge-format/src/adapters/outbound/resolvers"
+	"github.com/datosbolivia/open-knowledge-format/src/adapters/outbound/storage"
 	"github.com/datosbolivia/open-knowledge-format/src/domain"
+	"github.com/datosbolivia/open-knowledge-format/src/ports/inbound"
 	"github.com/datosbolivia/open-knowledge-format/src/usecases"
 )
 
-const version = "0.3.0-dev.2"
+const version = "0.3.0"
 
 func printUsage() {
-	fmt.Fprintf(os.Stderr, "Open Knowledge Format (OKF) Engine & CLI - v%s\n"+
-		"A universal, vendor-neutral standard for open knowledge bundles and data products.\n\n"+
+	fmt.Fprintf(os.Stderr, "Open Knowledge Format (OKF/ODKF) Engine & CLI - v%s\n"+
+		"W3C-native meta-specification for universal knowledge bundles, lossless standard translation, and tool dispatch.\n\n"+
 		"Usage:\n"+
 		"  okf <command> [arguments]\n\n"+
-		"Commands:\n"+
-		"  init        Initialize a new OKF v0.2 bundle directory structure\n"+
-		"  add         Create a new concept Markdown document with frontmatter template\n"+
+		"Bundle & Graph Commands:\n"+
+		"  init        Initialize a new OKF v0.3 bundle directory structure\n"+
+		"  add         Create a new concept Markdown document with YAML-LD frontmatter\n"+
 		"  link        Insert semantic link between two concepts in the knowledge graph\n"+
 		"  run         Execute a pipeline script and record provenance in log.md\n"+
 		"  audit       Audit bundle for broken links, orphan nodes, circular refs, and staleness\n"+
 		"  graph       Extract directed adjacency graph of concepts and semantic relations (JSON)\n"+
 		"  index       Scan bundle and generate/update index.md for progressive disclosure\n"+
-		"  validate    Validate a concept document, bundle directory, or URL against OKF v0.2\n"+
+		"  validate    Validate a concept document, bundle directory, triad, or URL against OKF v0.3\n"+
 		"  diff        Classify schema & concept changes between two bundle versions (PATCH/MINOR/MAJOR)\n"+
 		"  attest      Verify an Attested Computation receipt and emit a JSON AttestationVerdict\n"+
 		"  visualize   Generate a self-contained interactive HTML graph visualization\n"+
-		"  inspect     Display parsed frontmatter, ontology anchors, and contracts\n"+
+		"  inspect     Display parsed W3C frontmatter, authenticity, _extras, and contracts\n\n"+
+		"Interoperability, Query & Runtime Commands:\n"+
+		"  translate   Bijectively translate manifests across OKF, W3C DCAT, CKAN, Frictionless, STAC & Schema.org\n"+
+		"  exec        Execute a declarative CLI (okf-cli) or API (openapi/http/sparql) contract under ODRL policy\n"+
+		"  catalog     Discover federated sovereign catalogs (llms.txt / W3C DCAT)\n"+
+		"  search      Search data products across sovereign catalogs by keyword\n"+
+		"  query       Query a tabular resource or triad with column filters and limits\n"+
+		"  sql         Execute policy-gated SQL subset over canonical triad URIs\n"+
+		"  serve       Launch unified HTTP REST, SSRF-guarded CORS proxy, and MCP JSON-RPC 2.0 server\n"+
 		"  version     Display version and specification information\n\n"+
 		"Run 'okf <command> -h' for more details on each command.\n", version)
 }
@@ -71,14 +87,58 @@ func main() {
 		runVisualize(os.Args[2:])
 	case "inspect":
 		runInspect(os.Args[2:])
+	case "translate":
+		runTranslate(os.Args[2:])
+	case "exec":
+		runExec(os.Args[2:])
+	case "catalog":
+		runCatalog(os.Args[2:])
+	case "search":
+		runSearch(os.Args[2:])
+	case "query":
+		runQuery(os.Args[2:])
+	case "sql":
+		runSQL(os.Args[2:])
+	case "serve":
+		runServe(os.Args[2:])
 	case "version", "--version", "-v":
-		fmt.Printf("okf version %s (OKF/ODKF v0.2 Specification Engine)\n", version)
+		fmt.Printf("okf version %s (OKF/ODKF v0.3 W3C-Native Meta-Specification Engine)\n", version)
 	case "help", "--help", "-h":
 		printUsage()
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\nRun 'okf help' for available commands.\n", command)
 		os.Exit(1)
 	}
+}
+
+func wireMeshDependencies() (
+	domain.Config,
+	*usecases.DiscoverCatalogUseCase,
+	*usecases.ResolveDataProductUseCase,
+	*usecases.QueryDataProductUseCase,
+	*usecases.InteractUseCase,
+) {
+	cfgLoader := config.NewConfigLoader()
+	cfg, err := cfgLoader.Load("")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error loading configuration: %v\n", err)
+		os.Exit(1)
+	}
+	catalogResolver := resolvers.NewLLMSTxtCatalogResolver(cfg.Base.Timeout)
+	unifiedReader := manifests.NewUnifiedMetadataReader(cfg.Base.CatalogURL, cfg.Base.Timeout)
+	nodeResolver := resolvers.NewNodeDataProductResolver(unifiedReader)
+	fileStorage, sErr := storage.NewFileStorage(cfg.Base.StoragePath)
+	if sErr != nil {
+		fallback := filepath.Join(os.TempDir(), "okf-cache")
+		fileStorage, _ = storage.NewFileStorage(fallback)
+	}
+	tabularEngine := engine.NewInMemTabularQueryEngine()
+
+	catalogUC := usecases.NewDiscoverCatalogUseCase(catalogResolver, cfg)
+	dataProductUC := usecases.NewResolveDataProductUseCase(nodeResolver, fileStorage, cfg)
+	queryUC := usecases.NewQueryDataProductUseCase(tabularEngine, fileStorage, unifiedReader)
+	interactUC := usecases.NewInteractUseCase(unifiedReader)
+	return cfg, catalogUC, dataProductUC, queryUC, interactUC
 }
 
 func runInit(args []string) {
@@ -98,7 +158,7 @@ func runInit(args []string) {
 		os.Exit(1)
 	}
 
-	fmt.Printf("[OK] Initialized OKF v0.2 bundle at '%s'\n", targetDir)
+	fmt.Printf("[OK] Initialized OKF v0.3 bundle at '%s'\n", targetDir)
 	fmt.Println("  Created index.md (root index)")
 	fmt.Println("  Created log.md (append-only changelog)")
 	fmt.Println("  Created concepts/sample_dataset.md (conforming concept)")
@@ -106,7 +166,7 @@ func runInit(args []string) {
 
 func runAdd(args []string) {
 	fs := flag.NewFlagSet("add", flag.ExitOnError)
-	cType := fs.String("type", "concept", "Concept type (concept, dataset, service, schema, index)")
+	cType := fs.String("type", "concept", "Concept type (concept, dataset, service, schema, index, dcat:Dataset, ...)")
 	title := fs.String("title", "", "Human-readable title")
 	desc := fs.String("desc", "", "Short description")
 	author := fs.String("author", "Agent <agent@datamesh.local>", "Author or agent identifier")
@@ -257,7 +317,7 @@ func runValidate(args []string) {
 
 	targets := fs.Args()
 	if len(targets) == 0 {
-		fmt.Fprintln(os.Stderr, "Error: missing target to validate (specify file path, bundle dir, or URL).")
+		fmt.Fprintln(os.Stderr, "Error: missing target to validate (specify file path, bundle dir, triad, or URL).")
 		os.Exit(1)
 	}
 
@@ -386,8 +446,20 @@ func runInspect(args []string) {
 	if dpErr == nil && dp != nil {
 		fmt.Printf("Title:   %s\n", dp.Manifest.Title)
 		fmt.Printf("Type:    %s\n", dp.Manifest.Type)
+		if dp.RawContent != "" {
+			authStatus, _ := domain.EvaluateAuthenticityStatus(dp.RawContent, dp.Manifest.Signatures, nil)
+			fmt.Printf("Authenticity: %s\n", authStatus)
+		}
 		if dp.Manifest.Status != "" {
 			fmt.Printf("Status:  %s\n", dp.Manifest.Status)
+		}
+		if len(dp.Manifest.Extras) > 0 {
+			var ns []string
+			for k := range dp.Manifest.Extras {
+				ns = append(ns, k)
+			}
+			sort.Strings(ns)
+			fmt.Printf("_extras Namespaces: %s\n", strings.Join(ns, ", "))
 		}
 		if len(dp.Manifest.Dimensions) > 0 {
 			fmt.Printf("Dimensions: %s\n", strings.Join(dp.Manifest.Dimensions, ", "))
@@ -405,9 +477,9 @@ func runInspect(args []string) {
 					ref = c.Ref
 				}
 				if c.Binary != "" {
-					fmt.Printf("  - type=%s binary=\"%s %s\"\n", c.Type, c.Binary, c.Subcommand)
+					fmt.Printf("  - type=%s binary=\"%s %s\" action=%s\n", c.Type, c.Binary, c.Subcommand, c.Action)
 				} else {
-					fmt.Printf("  - type=%s path=%s\n", c.Type, ref)
+					fmt.Printf("  - type=%s path=%s action=%s\n", c.Type, ref, c.Action)
 				}
 			}
 		}
@@ -424,34 +496,61 @@ func runInspect(args []string) {
 	}
 }
 
-func isBooleanFlag(arg string) bool {
+type boolFlagValue interface {
+	IsBoolFlag() bool
+}
+
+func isFlagBoolOnSet(fs *flag.FlagSet, arg string) bool {
 	clean := strings.TrimLeft(strings.TrimSpace(arg), "-")
 	if idx := strings.Index(clean, "="); idx != -1 {
 		return true
 	}
-	switch clean {
-	case "json", "strict", "v", "quiet", "h", "help", "no-sync":
+	if clean == "h" || clean == "help" {
 		return true
-	default:
-		return false
 	}
+	if fs != nil {
+		if f := fs.Lookup(clean); f != nil {
+			if bf, ok := f.Value.(boolFlagValue); ok && bf.IsBoolFlag() {
+				return true
+			}
+			return false
+		}
+	}
+	return false
 }
 
-func parseFlexibleFlags(fs *flag.FlagSet, args []string) {
+// parseFlexibleFlags allows flags and positional arguments in any order, querying fs.Lookup
+// for registered boolean flags. When stopAfterFirstPositional is true (e.g. 'okf run'),
+// all tokens after the first positional argument are forwarded verbatim to fs.Args() without
+// being consumed by okf's FlagSet.
+func parseFlexibleFlags(fs *flag.FlagSet, args []string, stopAfterFirstPositional ...bool) {
+	stopAtFirst := len(stopAfterFirstPositional) > 0 && stopAfterFirstPositional[0]
 	var flags, nonFlags []string
 	for i := 0; i < len(args); i++ {
-		if strings.HasPrefix(args[i], "-") {
-			flags = append(flags, args[i])
-			// If not a bool flag and next token doesn't start with '-'
-			if !isBooleanFlag(args[i]) && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+		tok := args[i]
+		if tok == "--" {
+			nonFlags = append(nonFlags, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(tok, "-") && tok != "-" {
+			flags = append(flags, tok)
+			if !isFlagBoolOnSet(fs, tok) && i+1 < len(args) && args[i+1] != "--" && !strings.HasPrefix(args[i+1], "-") {
 				flags = append(flags, args[i+1])
 				i++
 			}
 		} else {
-			nonFlags = append(nonFlags, args[i])
+			if stopAtFirst {
+				nonFlags = append(nonFlags, args[i:]...)
+				break
+			}
+			nonFlags = append(nonFlags, tok)
 		}
 	}
-	_ = fs.Parse(append(flags, nonFlags...))
+	if len(nonFlags) > 0 {
+		_ = fs.Parse(append(append(flags, "--"), nonFlags...))
+	} else {
+		_ = fs.Parse(flags)
+	}
 }
 
 func runRun(args []string) {
@@ -462,23 +561,14 @@ func runRun(args []string) {
 	reportPath := fs.String("report", "", "Optional path to write a Markdown ETL run report")
 	noSync := fs.Bool("no-sync", false, "Disable automatic safe datapackage.yaml distribution sync")
 	paramFlag := fs.String("param", "", "Comma-separated key=val parameters passed to script/notebook")
-	parseFlexibleFlags(fs, args)
+	parseFlexibleFlags(fs, args, true)
 
 	if len(fs.Args()) == 0 {
-		fmt.Fprintln(os.Stderr, "Error: missing script path to execute (e.g. 'okf run pipeline.py -target my_dataset').")
+		fmt.Fprintln(os.Stderr, "Error: missing script path to execute (e.g. 'okf run -target my_dataset pipeline.py').")
 		os.Exit(1)
 	}
 
-	paramsMap := make(map[string]string)
-	if strings.TrimSpace(*paramFlag) != "" {
-		for _, kv := range strings.Split(*paramFlag, ",") {
-			parts := strings.SplitN(strings.TrimSpace(kv), "=", 2)
-			if len(parts) == 2 {
-				paramsMap[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
-			}
-		}
-	}
-
+	paramsMap := parseKeyValueCSV(*paramFlag)
 	scriptPath := fs.Args()[0]
 	scriptArgs := fs.Args()[1:]
 
@@ -560,16 +650,7 @@ func runAttest(args []string) {
 		os.Exit(1)
 	}
 
-	params := make(map[string]string)
-	if strings.TrimSpace(*paramFlag) != "" {
-		for _, kv := range strings.Split(*paramFlag, ",") {
-			parts := strings.SplitN(strings.TrimSpace(kv), "=", 2)
-			if len(parts) == 2 {
-				params[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
-			}
-		}
-	}
-
+	params := parseKeyValueCSV(*paramFlag)
 	sqlOrReceipt := strings.TrimSpace(*sqlFlag)
 	if strings.TrimSpace(*receiptFlag) != "" {
 		sqlOrReceipt = strings.TrimSpace(*receiptFlag)
@@ -581,4 +662,232 @@ func runAttest(args []string) {
 	if err != nil || verdict.Verdict == "refuted" || verdict.Verdict == "error" {
 		os.Exit(1)
 	}
+}
+
+func runTranslate(args []string) {
+	fs := flag.NewFlagSet("translate", flag.ExitOnError)
+	fromFmt := fs.String("from", "auto", "Source standard ('auto', 'okf', 'dcat', 'ckan', 'datapackage', 'stac', 'schema-org')")
+	toFmt := fs.String("to", "dcat", "Target standard ('okf', 'dcat', 'ckan', 'datapackage', 'stac', 'schema-org')")
+	viaBin := fs.String("via", "", "Optional external CLI plugin exchanging W3C JSON-LD + _extras via stdin/stdout")
+	outPath := fs.String("out", "", "Optional output file path (defaults to stdout)")
+	parseFlexibleFlags(fs, args)
+
+	if len(fs.Args()) == 0 {
+		fmt.Fprintln(os.Stderr, "Error: 'okf translate' requires an input file path or '-' for stdin (e.g. 'okf translate concept.md -to dcat').")
+		os.Exit(1)
+	}
+
+	inArg := fs.Args()[0]
+	var rawBytes []byte
+	var err error
+	fallbackID := "dataset"
+	if inArg == "-" {
+		rawBytes, err = io.ReadAll(os.Stdin)
+	} else {
+		rawBytes, err = os.ReadFile(inArg)
+		fallbackID = strings.TrimSuffix(filepath.Base(inArg), filepath.Ext(inArg))
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error reading input '%s': %v\n", inArg, err)
+		os.Exit(1)
+	}
+
+	uc := usecases.NewTranslateUseCase()
+	translated, err := uc.Translate(context.Background(), rawBytes, inbound.TranslationOptions{
+		SourceFormat: *fromFmt,
+		TargetFormat: *toFmt,
+		ViaPluginBin: *viaBin,
+		FallbackID:   fallbackID,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error translating manifest: %v\n", err)
+		os.Exit(1)
+	}
+
+	if strings.TrimSpace(*outPath) != "" {
+		if wErr := os.WriteFile(*outPath, translated, 0644); wErr != nil {
+			fmt.Fprintf(os.Stderr, "Error writing output '%s': %v\n", *outPath, wErr)
+			os.Exit(1)
+		}
+		fmt.Fprintf(os.Stderr, "[OK] Translated %s -> %s (%d bytes)\n", inArg, *outPath, len(translated))
+		return
+	}
+
+	fmt.Print(string(translated))
+	if len(translated) > 0 && translated[len(translated)-1] != '\n' {
+		fmt.Println()
+	}
+}
+
+func runExec(args []string) {
+	fs := flag.NewFlagSet("exec", flag.ExitOnError)
+	contractName := fs.String("contract", "", "Optional contract subcommand, binary, or type selector")
+	paramFlag := fs.String("param", "", "Comma-separated key=val parameter bindings")
+	jsonOutput := fs.Bool("json", false, "Output structured JSON execution envelope")
+	parseFlexibleFlags(fs, args)
+
+	if len(fs.Args()) == 0 {
+		fmt.Fprintln(os.Stderr, "Error: 'okf exec' requires a concept file path, bundle dir, or canonical triad.")
+		os.Exit(1)
+	}
+
+	_, _, _, _, interactUC := wireMeshDependencies()
+	res, err := interactUC.ExecuteContract(context.Background(), inbound.ContractExecutionRequest{
+		Target:       fs.Args()[0],
+		ContractName: *contractName,
+		Params:       parseKeyValueCSV(*paramFlag),
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error executing contract: %v\n", err)
+		os.Exit(1)
+	}
+
+	if *jsonOutput {
+		out, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Println(string(out))
+		return
+	}
+	fmt.Print(res.Output)
+	if len(res.Output) > 0 && res.Output[len(res.Output)-1] != '\n' {
+		fmt.Println()
+	}
+}
+
+func runCatalog(args []string) {
+	fs := flag.NewFlagSet("catalog", flag.ExitOnError)
+	parseFlexibleFlags(fs, args)
+
+	_, catalogUC, _, _, _ := wireMeshDependencies()
+	targetURL := ""
+	if len(fs.Args()) > 0 {
+		targetURL = fs.Args()[0]
+	}
+
+	var cat *domain.Catalog
+	var err error
+	if targetURL != "" {
+		cat, err = catalogUC.Discover(context.Background(), targetURL)
+	} else {
+		cat, err = catalogUC.DiscoverAll(context.Background())
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Catalog discovery failed: %v\n", err)
+		os.Exit(1)
+	}
+	out, _ := json.MarshalIndent(cat, "", "  ")
+	fmt.Println(string(out))
+}
+
+func runSearch(args []string) {
+	fs := flag.NewFlagSet("search", flag.ExitOnError)
+	parseFlexibleFlags(fs, args)
+
+	if len(fs.Args()) == 0 {
+		fmt.Fprintln(os.Stderr, "Usage: okf search <keyword> [catalog_url]")
+		os.Exit(1)
+	}
+	keyword := fs.Args()[0]
+	targetURL := ""
+	if len(fs.Args()) > 1 {
+		targetURL = fs.Args()[1]
+	}
+
+	_, catalogUC, _, _, _ := wireMeshDependencies()
+	results, err := catalogUC.Search(context.Background(), targetURL, keyword)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Search failed: %v\n", err)
+		os.Exit(1)
+	}
+	out, _ := json.MarshalIndent(results, "", "  ")
+	fmt.Println(string(out))
+}
+
+func runQuery(args []string) {
+	fs := flag.NewFlagSet("query", flag.ExitOnError)
+	filterFlag := fs.String("filter", "", "Comma-separated key=val equality filters")
+	limitFlag := fs.Int("limit", 0, "Maximum number of rows to return")
+	parseFlexibleFlags(fs, args)
+
+	if len(fs.Args()) == 0 {
+		fmt.Fprintln(os.Stderr, "Usage: okf query <resource_uri_or_triad> [-filter k=v] [-limit N]")
+		os.Exit(1)
+	}
+
+	_, _, _, queryUC, _ := wireMeshDependencies()
+	res, err := queryUC.Query(context.Background(), domain.QueryRequest{
+		ResourceURI: fs.Args()[0],
+		Filters:     parseKeyValueCSV(*filterFlag),
+		Limit:       *limitFlag,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Query failed: %v\n", err)
+		os.Exit(1)
+	}
+	out, _ := json.MarshalIndent(res, "", "  ")
+	fmt.Println(string(out))
+}
+
+func runSQL(args []string) {
+	fs := flag.NewFlagSet("sql", flag.ExitOnError)
+	parseFlexibleFlags(fs, args)
+
+	if len(fs.Args()) == 0 {
+		fmt.Fprintln(os.Stderr, "Usage: okf sql \"<SELECT ... FROM 'catalogo:dataset:resource'>\"")
+		os.Exit(1)
+	}
+
+	_, _, _, queryUC, _ := wireMeshDependencies()
+	res, err := queryUC.ExecuteSQL(context.Background(), fs.Args()[0])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "SQL query failed: %v\n", err)
+		os.Exit(1)
+	}
+	out, _ := json.MarshalIndent(res, "", "  ")
+	fmt.Println(string(out))
+}
+
+func runServe(args []string) {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	port := fs.String("port", "8000", "TCP port to listen on")
+	host := fs.String("host", "127.0.0.1", "Host interface to bind")
+	bundleDir := fs.String("bundle", ".", "Local OKF bundle directory whose contracts are projected as MCP tools")
+	enableMcp := fs.Bool("mcp", true, "Enable Model Context Protocol (MCP) JSON-RPC 2.0 endpoint (/mcp)")
+	enableCors := fs.Bool("cors", true, "Enable CORS headers")
+	enableProxy := fs.Bool("proxy", true, "Enable SSRF-guarded /proxy endpoint")
+	parseFlexibleFlags(fs, args)
+
+	cfg, catalogUC, dataProductUC, queryUC, interactUC := wireMeshDependencies()
+	err := httpserver.StartServer(httpserver.ServerConfig{
+		Port:        *port,
+		Host:        *host,
+		EnableProxy: *enableProxy,
+		EnableMcp:   *enableMcp,
+		EnableCors:  *enableCors,
+		BundleDir:   *bundleDir,
+	}, httpserver.Dependencies{
+		CatalogUC:     catalogUC,
+		DataProductUC: dataProductUC,
+		QueryUC:       queryUC,
+		TranslateUC:   usecases.NewTranslateUseCase(),
+		InteractUC:    interactUC,
+		AppConfig:     cfg,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Server failed: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func parseKeyValueCSV(raw string) map[string]string {
+	out := make(map[string]string)
+	if strings.TrimSpace(raw) == "" {
+		return out
+	}
+	for _, kv := range strings.Split(raw, ",") {
+		parts := strings.SplitN(strings.TrimSpace(kv), "=", 2)
+		if len(parts) == 2 {
+			out[strings.TrimSpace(parts[0])] = strings.TrimSpace(parts[1])
+		}
+	}
+	return out
 }

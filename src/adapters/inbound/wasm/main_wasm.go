@@ -214,6 +214,36 @@ func main() {
 		return js.Global().Get("Promise").New(handler)
 	}))
 
+	// Promise-based bijective W3C + _extras manifest translation
+	dataMeshObj.Set("translate", js.FuncOf(func(this js.Value, args []js.Value) interface{} {
+		if len(args) < 2 {
+			return js.ValueOf("usage: translate(content, targetFormat, [sourceFormat])")
+		}
+		content := args[0].String()
+		targetFmt := args[1].String()
+		sourceFmt := "auto"
+		if len(args) > 2 && !args[2].IsNull() && !args[2].IsUndefined() {
+			sourceFmt = args[2].String()
+		}
+
+		handler := js.FuncOf(func(pThis js.Value, pArgs []js.Value) interface{} {
+			resolve := pArgs[0]
+			reject := pArgs[1]
+
+			go func() {
+				outBytes, err := domain.TranslateManifestBytes([]byte(content), sourceFmt, targetFmt, "dataset")
+				if err != nil {
+					reject.Invoke(js.ValueOf(err.Error()))
+					return
+				}
+				resolve.Invoke(js.ValueOf(string(outBytes)))
+			}()
+			return nil
+		})
+
+		return js.Global().Get("Promise").New(handler)
+	}))
+
 	// Synchronous config getter
 	dataMeshObj.Set("getConfig", js.FuncOf(func(this js.Value, args []js.Value) interface{} {
 		bytes, _ := json.Marshal(cfg)
@@ -221,7 +251,8 @@ func main() {
 	}))
 
 	js.Global().Set("DataMesh", dataMeshObj)
-	fmt.Println("DataMesh Core WASM runtime initialized")
+	js.Global().Set("OKF", dataMeshObj)
+	fmt.Println("OKF / DataMesh Core WASM runtime initialized")
 
 	<-c
 }

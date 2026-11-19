@@ -22,9 +22,15 @@ func TestEvaluateQueryAccess_ZeroMicrodata_RejectsSelectStar(t *testing.T) {
 }
 
 func TestEvaluateQueryAccess_ZeroMicrodata_AllowsAggregations(t *testing.T) {
-	decision := EvaluateQueryAccess("zero_microdata", UserIdentity{Role: "public"}, "SELECT departamento, COUNT(*) FROM 'censo' GROUP BY departamento")
+	// Grouped query without HAVING COUNT(*) >= 5 must be rejected under default zero_microdata min_group_size=5
+	missingHaving := EvaluateQueryAccess("zero_microdata", UserIdentity{Role: "public"}, "SELECT departamento, COUNT(*) FROM 'censo' GROUP BY departamento")
+	if missingHaving.Allowed {
+		t.Fatalf("expected grouped query missing HAVING COUNT(*) >= 5 to be rejected on zero_microdata")
+	}
+
+	decision := EvaluateQueryAccess("zero_microdata", UserIdentity{Role: "public"}, "SELECT departamento, COUNT(*) FROM 'censo' GROUP BY departamento HAVING COUNT(*) >= 5")
 	if !decision.Allowed {
-		t.Fatalf("expected allowed=true for COUNT/GROUP BY query, got false with reason %s", decision.Reason)
+		t.Fatalf("expected allowed=true for COUNT/GROUP BY/HAVING>=5 query, got false with reason %s", decision.Reason)
 	}
 	if len(decision.GrantedPermissions) != 1 || decision.GrantedPermissions[0] != PermissionReadAggregate {
 		t.Fatalf("expected granted=[read_aggregate], got %v", decision.GrantedPermissions)

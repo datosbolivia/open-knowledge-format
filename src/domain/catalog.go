@@ -1,6 +1,11 @@
 package domain
 
 import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -24,13 +29,185 @@ type Catalog struct {
 	Entries        []CatalogEntry `json:"entries"`
 }
 
-var searchDiacriticsReplacer = strings.NewReplacer(
-	"á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u",
-	"à", "a", "è", "e", "ì", "i", "ò", "o", "ù", "u",
-	"ä", "a", "ë", "e", "ï", "i", "ö", "o", "ü", "u",
-	"â", "a", "ê", "e", "î", "i", "ô", "o", "û", "u",
-	"ñ", "n", "ç", "c",
+var (
+	llmsEntryRegex      = regexp.MustCompile(`^-\s*\[([^\]]+)\]\(([^)\s]+)\)(?:\s*(?::|-|—)\s*(.*))?$`)
+	llmsDomainRegex     = regexp.MustCompile(`(?i)\((?:Dominio|Domain):\s*([^)]*?)(?:\.|\)|(?:Recursos|Resources):)`)
+	llmsRecRegex        = regexp.MustCompile(`(?i)(?:Recursos|Resources):\s*([^)]+)\)`)
+	llmsReqHeaderRegex  = regexp.MustCompile(`^###\s*\[(.*?)\]\s*(.*?)(?:\s*\((?:Instituci[oó]n|Agencia|Institution|Agency):\s*([^)]+)\))?$`)
+	llmsBulletItemRegex = regexp.MustCompile(`^\s*[*+-]\s*\[(.*?)\]\s*(.*)`)
+
+	searchDiacriticsReplacer = strings.NewReplacer(
+		"á", "a", "é", "e", "í", "i", "ó", "o", "ú", "u",
+		"à", "a", "è", "e", "ì", "i", "ò", "o", "ù", "u",
+		"ä", "a", "ë", "e", "ï", "i", "ö", "o", "ü", "u",
+		"â", "a", "ê", "e", "î", "i", "ô", "o", "û", "u",
+		"ñ", "n", "ç", "c",
+	)
 )
+
+// ParseLLMSTxtCatalog deterministically parses bilingual (English & Spanish) llms.txt / index.md catalogs
+// per SPEC.md §14.6, avoiding cross-adapter imports between manifests and resolvers.
+func ParseLLMSTxtCatalog(data []byte, sourceURL string) (*Catalog, error) {
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	catalog := &Catalog{
+		SourceURL: sourceURL,
+		Entries:   make([]CatalogEntry, 0),
+	}
+
+	parsedBase, _ := url.Parse(sourceURL)
+
+	type currentReqInfo struct {
+		id          string
+		title       string
+		institution string
+		domain      string
+		specURI     string
+	}
+	var currentReq *currentReqInfo
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+
+		if strings.HasPrefix(line, "# ") && catalog.Title == "" {
+			catalog.Title = strings.TrimSpace(strings.TrimPrefix(line, "# "))
+			continue
+		}
+
+		if strings.HasPrefix(line, "> ") && catalog.Description == "" {
+			catalog.Description = strings.TrimSpace(strings.TrimPrefix(line, "> "))
+			continue
+		}
+
+		if rm := llmsReqHeaderRegex.FindStringSubmatch(line); len(rm) > 2 {
+			inst := ""
+			if len(rm) > 3 {
+				inst = strings.TrimSpace(rm[3])
+			}
+			currentReq = &currentReqInfo{
+				id:          strings.TrimSpace(rm[1]),
+				title:       strings.TrimSpace(rm[2]),
+				institution: inst,
+			}
+			continue
+		}
+
+		if currentReq != nil {
+			lowerLine := strings.ToLower(line)
+			if strings.HasPrefix(lowerLine, "- dominio temático:") || strings.HasPrefix(lowerLine, "- dominio tematico:") || strings.HasPrefix(lowerLine, "- thematic domain:") || strings.HasPrefix(lowerLine, "- domain:") {
+				parts := strings.SplitN(line, ":", 2)
+				if len(parts) == 2 {
+					currentReq.domain = strings.TrimSpace(parts[1])
+				}
+				continue
+			}
+			if strings.HasPrefix(lowerLine, "- especificación técnica:") || strings.HasPrefix(lowerLine, "- especificacion tecnica:") || strings.HasPrefix(lowerLine, "- technical specification:") {
+				parts := strings.SplitN(line, ":", 2)
+				if len(parts) == 2 {
+					currentReq.specURI = strings.TrimSpace(parts[1])
+				}
+				continue
+			}
+
+			if (strings.HasPrefix(line, "* [") || strings.HasPrefix(line, "- [")) && strings.Contains(line, ":") && !llmsEntryRegex.MatchString(line) {
+				lastColon := strings.LastIndex(line, ":")
+				compURI := strings.TrimSpace(line[lastColon+1:])
+				if strings.HasPrefix(compURI, "/") || strings.HasPrefix(compURI, "http://") || strings.HasPrefix(compURI, "https://") || strings.HasSuffix(compURI, ".md") {
+					prefix := strings.TrimSpace(line[:lastColon])
+					if bm := llmsBulletItemRegex.FindStringSubmatch(prefix); len(bm) > 2 {
+						compID := strings.TrimSpace(bm[1])
+						rest := strings.TrimSpace(bm[2])
+
+						titleClean := rest
+						metaClean := ""
+						if idx := firstLLMSMetaMarker(rest, "(Tríada:", "(Triada:", "(Triad:", "(Dominio:", "(Domain:"); idx != -1 {
+							titleClean = strings.TrimSpace(rest[:idx])
+							metaClean = strings.TrimSuffix(strings.TrimSpace(rest[idx+1:]), ")")
+						}
+
+						resolvedURL := resolveCatalogURL(parsedBase, compURI)
+						fullTitle := fmt.Sprintf("[%s] %s", currentReq.id, titleClean)
+						desc := fmt.Sprintf("%s (%s). %s", titleClean, currentReq.title, metaClean)
+
+						catalog.Entries = append(catalog.Entries, CatalogEntry{
+							Title:       fullTitle,
+							URI:         compURI,
+							ResolvedURL: resolvedURL,
+							Description: strings.TrimSpace(desc),
+							Domain:      currentReq.domain,
+							Resources:   []string{strings.ToLower(compID)},
+						})
+						continue
+					}
+				}
+			}
+		}
+
+		if matches := llmsEntryRegex.FindStringSubmatch(line); len(matches) > 2 {
+			title := strings.TrimSpace(matches[1])
+			rawURI := strings.TrimSpace(matches[2])
+			descText := ""
+			if len(matches) > 3 {
+				descText = strings.TrimSpace(matches[3])
+			}
+
+			resolvedURL := resolveCatalogURL(parsedBase, rawURI)
+
+			domainName := ""
+			if dMatches := llmsDomainRegex.FindStringSubmatch(descText); len(dMatches) > 1 {
+				domainName = strings.TrimSpace(dMatches[1])
+			}
+
+			var resources []string
+			if rMatches := llmsRecRegex.FindStringSubmatch(descText); len(rMatches) > 1 {
+				for _, rec := range strings.Split(rMatches[1], ",") {
+					if tr := strings.TrimSpace(rec); tr != "" {
+						resources = append(resources, tr)
+					}
+				}
+			}
+
+			cleanDesc := descText
+			if idx := firstLLMSMetaMarker(cleanDesc, "(Dominio:", "(Domain:", "(dominio:", "(domain:"); idx != -1 {
+				cleanDesc = strings.TrimSpace(cleanDesc[:idx])
+			}
+
+			catalog.Entries = append(catalog.Entries, CatalogEntry{
+				Title:       title,
+				URI:         rawURI,
+				ResolvedURL: resolvedURL,
+				Description: cleanDesc,
+				Domain:      domainName,
+				Resources:   resources,
+			})
+		}
+	}
+
+	return catalog, scanner.Err()
+}
+
+func resolveCatalogURL(base *url.URL, ref string) string {
+	if base == nil {
+		return ref
+	}
+	refURL, err := url.Parse(ref)
+	if err != nil {
+		return ref
+	}
+	return base.ResolveReference(refURL).String()
+}
+
+func firstLLMSMetaMarker(s string, markers ...string) int {
+	earliest := -1
+	for _, m := range markers {
+		if idx := strings.Index(s, m); idx != -1 && (earliest == -1 || idx < earliest) {
+			earliest = idx
+		}
+	}
+	return earliest
+}
 
 func normalizeSearchText(s string) string {
 	return searchDiacriticsReplacer.Replace(strings.ToLower(strings.TrimSpace(s)))

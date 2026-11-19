@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/datosbolivia/open-knowledge-format/src/adapters/outbound/resolvers"
 	"github.com/datosbolivia/open-knowledge-format/src/adapters/outbound/storage"
 	"github.com/datosbolivia/open-knowledge-format/src/domain"
+	"github.com/datosbolivia/open-knowledge-format/src/ports/inbound"
 	"github.com/datosbolivia/open-knowledge-format/src/usecases"
 )
 
@@ -47,6 +49,8 @@ func main() {
 	queryUC := usecases.NewQueryDataProductUseCase(tabularEngine, fileStorage, unifiedReader)
 	validateUC := usecases.NewValidateUseCase(cfg.Base.Timeout)
 	lineageUC := usecases.NewLineageUseCase(cfg.Base.StoragePath, ".")
+	translateUC := usecases.NewTranslateUseCase()
+	interactUC := usecases.NewInteractUseCase(unifiedReader)
 
 	ctx := context.Background()
 	command := os.Args[1]
@@ -99,6 +103,79 @@ func main() {
 			os.Exit(1)
 		}
 		out, _ := json.MarshalIndent(dp, "", "  ")
+		fmt.Println(string(out))
+
+	case "translate":
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "Usage: datamesh translate <input_file> --to <okf|dcat|ckan|datapackage|stac|schema-org> [--from FMT] [--via BIN]")
+			os.Exit(1)
+		}
+		inPath := os.Args[2]
+		fromFmt := "auto"
+		toFmt := "dcat"
+		viaBin := ""
+		for i := 3; i < len(os.Args); i++ {
+			if (os.Args[i] == "--to" || os.Args[i] == "-t") && i+1 < len(os.Args) {
+				toFmt = os.Args[i+1]
+				i++
+			} else if os.Args[i] == "--from" && i+1 < len(os.Args) {
+				fromFmt = os.Args[i+1]
+				i++
+			} else if os.Args[i] == "--via" && i+1 < len(os.Args) {
+				viaBin = os.Args[i+1]
+				i++
+			}
+		}
+		rawBytes, rErr := os.ReadFile(inPath)
+		if rErr != nil {
+			fmt.Fprintf(os.Stderr, "Failed reading '%s': %v\n", inPath, rErr)
+			os.Exit(1)
+		}
+		outBytes, tErr := translateUC.Translate(ctx, rawBytes, inbound.TranslationOptions{
+			SourceFormat: fromFmt,
+			TargetFormat: toFmt,
+			ViaPluginBin: viaBin,
+			FallbackID:   strings.TrimSuffix(filepath.Base(inPath), filepath.Ext(inPath)),
+		})
+		if tErr != nil {
+			fmt.Fprintf(os.Stderr, "Translation failed: %v\n", tErr)
+			os.Exit(1)
+		}
+		fmt.Print(string(outBytes))
+		if len(outBytes) > 0 && outBytes[len(outBytes)-1] != '\n' {
+			fmt.Println()
+		}
+
+	case "exec":
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "Usage: datamesh exec <concept_or_triad> [--contract NAME] [--param k=v]")
+			os.Exit(1)
+		}
+		target := os.Args[2]
+		contractName := ""
+		params := make(map[string]string)
+		for i := 3; i < len(os.Args); i++ {
+			if os.Args[i] == "--contract" && i+1 < len(os.Args) {
+				contractName = os.Args[i+1]
+				i++
+			} else if os.Args[i] == "--param" && i+1 < len(os.Args) {
+				kv := strings.SplitN(os.Args[i+1], "=", 2)
+				if len(kv) == 2 {
+					params[kv[0]] = kv[1]
+				}
+				i++
+			}
+		}
+		res, eErr := interactUC.ExecuteContract(ctx, inbound.ContractExecutionRequest{
+			Target:       target,
+			ContractName: contractName,
+			Params:       params,
+		})
+		if eErr != nil {
+			fmt.Fprintf(os.Stderr, "Contract execution failed: %v\n", eErr)
+			os.Exit(1)
+		}
+		out, _ := json.MarshalIndent(res, "", "  ")
 		fmt.Println(string(out))
 
 	case "sql":
@@ -217,12 +294,16 @@ func main() {
 	case "serve":
 		port := "8000"
 		host := "127.0.0.1"
+		bundleDir := "."
 		for i := 2; i < len(os.Args); i++ {
 			if (os.Args[i] == "--port" || os.Args[i] == "-p") && i+1 < len(os.Args) {
 				port = os.Args[i+1]
 				i++
 			} else if os.Args[i] == "--host" && i+1 < len(os.Args) {
 				host = os.Args[i+1]
+				i++
+			} else if os.Args[i] == "--bundle" && i+1 < len(os.Args) {
+				bundleDir = os.Args[i+1]
 				i++
 			}
 		}
@@ -233,6 +314,7 @@ func main() {
 			EnableProxy: true,
 			EnableMcp:   true,
 			EnableCors:  true,
+			BundleDir:   bundleDir,
 		}
 		if err := StartDataMeshServer(serverCfg, catalogUC, dataProductUC, queryUC, cfg); err != nil {
 			fmt.Fprintf(os.Stderr, "Server failed: %v\n", err)
@@ -246,15 +328,17 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Println("DataMesh Core CLI (Go)")
+	fmt.Println("DataMesh Compatibility CLI (OKF/ODKF v0.3 Engine)")
 	fmt.Println("Usage:")
-	fmt.Println("  datamesh catalog [url]                       Discover federated sovereign catalogs")
-	fmt.Println("  datamesh search <keyword> [url]              Search catalog entries across catalogs")
-	fmt.Println("  datamesh get <url_or_path>                   Resolve and validate OKF v0.2 Data Product")
-	fmt.Println("  datamesh validate <url_or_path_or_triad>     Validate OKF/ODKF concept, bundle, or triad")
-	fmt.Println("  datamesh sql \"<SQL_QUERY>\"                   Execute SQL subset over triad URIs (DuckDB engine for full ANSI SQL)")
+	fmt.Println("  datamesh catalog [url]                          Discover federated sovereign catalogs")
+	fmt.Println("  datamesh search <keyword> [url]                 Search catalog entries across catalogs")
+	fmt.Println("  datamesh get <url_or_path>                      Resolve OKF v0.3 Data Product")
+	fmt.Println("  datamesh translate <file> --to <fmt>            Bijectively translate via W3C + _extras")
+	fmt.Println("  datamesh exec <concept> [--contract N]          Execute declarative CLI/API contract")
+	fmt.Println("  datamesh validate <url_or_path_or_triad>        Validate OKF/ODKF concept, bundle, or triad")
+	fmt.Println("  datamesh sql \"<SQL_QUERY>\"                      Execute policy-gated SQL subset over triad URIs")
 	fmt.Println("  datamesh query <uri> [--filter k=v] [--limit N] Query tabular resource")
-	fmt.Println("  datamesh lineage [target] [--format FORMAT]  Inspect dataset provenance and derivation DAG")
+	fmt.Println("  datamesh lineage [target] [--format FORMAT]     Inspect dataset provenance and derivation DAG")
 	fmt.Println("  datamesh serve [--port 8000] [--host 127.0.0.1] Launch HTTP REST, CORS proxy, and MCP server")
-	fmt.Println("  datamesh config                              Print active merged configuration")
+	fmt.Println("  datamesh config                                 Print active merged configuration")
 }

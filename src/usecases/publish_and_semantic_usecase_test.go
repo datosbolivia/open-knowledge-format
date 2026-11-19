@@ -151,7 +151,10 @@ func TestSemanticAlignmentUseCase(t *testing.T) {
 	}
 
 	// 3. Deterministic cross-dataset SQL JOIN condition
-	joinSQL := uc.GenerateCrossDatasetJoinSQL(datasetAMapping, "a", datasetBMapping, "b", conceptCatalog)
+	joinSQL, err := uc.GenerateCrossDatasetJoinSQL(datasetAMapping, "a", datasetBMapping, "b", conceptCatalog)
+	if err != nil {
+		t.Fatalf("unexpected error generating join SQL: %v", err)
+	}
 	expectedJoin := "(CASE WHEN a.entidad_municipal = 'Gobierno Autónomo Municipal De La Paz' THEN 'http://www.wikidata.org/entity/Q1491' WHEN a.entidad_municipal = 'Gobierno Autónomo Municipal de Santa Cruz' THEN 'censo_2024:concepts/mun_070101.md' ELSE a.entidad_municipal END) = (CASE WHEN b.cod_ine = '020101' THEN 'http://www.wikidata.org/entity/Q1491' WHEN b.cod_ine = '070101' THEN 'censo_2024:concepts/mun_070101.md' ELSE b.cod_ine END)"
 	if joinSQL != expectedJoin {
 		t.Errorf("unexpected cross-dataset join SQL:\ngot:  %s\nwant: %s", joinSQL, expectedJoin)
@@ -196,7 +199,10 @@ func TestGenerateCrossDatasetJoinSQL_ExcludesCloseMatchAndFailsFast(t *testing.T
 		"ds1:concepts/c.md": {ConceptID: "ds1:concepts/c.md", ExactMatch: []string{"http://www.wikidata.org/entity/Q100"}},
 		"ds2:concepts/d.md": {ConceptID: "ds2:concepts/d.md", ExactMatch: []string{"http://www.wikidata.org/entity/Q100"}},
 	}
-	joinSQL := uc.GenerateCrossDatasetJoinSQL(srcMap, "a", tgtMap, "b", catalog)
+	joinSQL, err := uc.GenerateCrossDatasetJoinSQL(srcMap, "a", tgtMap, "b", catalog)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if strings.Contains(joinSQL, "'A'") || !strings.Contains(joinSQL, "'C'") {
 		t.Errorf("expected skos:closeMatch pair (A, B) excluded and exact pair (C, D) kept, got: %s", joinSQL)
 	}
@@ -205,15 +211,15 @@ func TestGenerateCrossDatasetJoinSQL_ExcludesCloseMatchAndFailsFast(t *testing.T
 		"ds1:concepts/a.md": {ConceptID: "ds1:concepts/a.md", CloseMatch: []string{"http://www.wikidata.org/entity/Q999"}},
 		"ds2:concepts/b.md": {ConceptID: "ds2:concepts/b.md", ExactMatch: []string{"http://www.wikidata.org/entity/Q999"}},
 	}
-	emptySQL := uc.GenerateCrossDatasetJoinSQL(
+	emptySQL, emptyErr := uc.GenerateCrossDatasetJoinSQL(
 		domain.SemanticFieldMapping{FieldName: "tipo", ValueLabels: []domain.ValueLabelConceptEntry{{RawValue: "A", ConceptID: "ds1:concepts/a.md"}}},
 		"a",
 		domain.SemanticFieldMapping{FieldName: "tipo", ValueLabels: []domain.ValueLabelConceptEntry{{RawValue: "B", ConceptID: "ds2:concepts/b.md"}}},
 		"b",
 		onlyCloseCatalog,
 	)
-	if emptySQL != "" {
-		t.Errorf("expected empty join SQL when only closeMatch correspondences exist, got: %s", emptySQL)
+	if emptyErr == nil || emptySQL != "" {
+		t.Errorf("expected ErrNoExactCorrespondences when only closeMatch correspondences exist, got sql=%q err=%v", emptySQL, emptyErr)
 	}
 }
 

@@ -1,22 +1,23 @@
-# Open Knowledge Format (OKF / ODKF v0.2) Go Core Engine (`src`)
+# Open Knowledge Format (OKF / ODKF v0.3) Go Core Engine (`src`)
 
 ## Overview & Architectural Role
 
-`src` is the Hexagonal Architecture / Domain-Driven Design (DDD) Go module root ([`go.mod`](./go.mod): `module github.com/datosbolivia/open-knowledge-format/src`, Go `1.22`) for the Open Knowledge Format (OKF / ODKF v0.2) specification engine and DataMesh runtime (`v0.3.0-dev.2`).
+`src` is the Hexagonal Architecture / Domain-Driven Design (DDD) Go module root ([`go.mod`](./go.mod): `module github.com/datosbolivia/open-knowledge-format/src`, Go `1.22`, sole external dependency `gopkg.in/yaml.v3`) for the W3C-native Open Knowledge Format (OKF / ODKF v0.3) meta-specification engine and DataMesh runtime (`v0.3.0`).
 
 ```mermaid
 flowchart TD
     subgraph Driving["Inbound Driving Adapters"]
-        OKFCLI["cmd/okf (okf CLI)"]
-        DMCLI["adapters/inbound/cli (datamesh CLI & HTTP/MCP Server)"]
+        OKFCLI["cmd/okf (Unified okf CLI)"]
+        HTTPSRV["adapters/inbound/httpserver (HTTP REST, Proxy & MCP Server)"]
+        DMCLI["adapters/inbound/cli (datamesh Compatibility CLI)"]
         CSHARED["adapters/inbound/cshared (C-ABI Shared Library)"]
         WASM["adapters/inbound/wasm (WebAssembly Runtime)"]
     end
 
     subgraph Core["Hexagonal Core"]
-        INPORT["ports/inbound (Service Interfaces)"]
+        INPORT["ports/inbound (Service, Translation & Interaction Interfaces)"]
         UC["usecases (Application Orchestration & Embedded Viewer)"]
-        DOM["domain (Pure DDD Entities, Triads, Validator, Policy, Crypto)"]
+        DOM["domain (Pure W3C DDD Entities, _extras Translators, ODRL Policy, JCS Crypto)"]
         OUTPORT["ports/outbound (Infrastructure Interfaces)"]
     end
 
@@ -28,7 +29,10 @@ flowchart TD
         STO["adapters/outbound/storage (Sandboxed FileStorage)"]
     end
 
+    OKFCLI --> HTTPSRV
+    DMCLI --> HTTPSRV
     OKFCLI --> UC
+    HTTPSRV --> UC
     DMCLI --> UC
     CSHARED --> UC
     WASM --> UC
@@ -46,11 +50,11 @@ flowchart TD
 
 | Subtree | Classification | Role & Contract Summary |
 | :--- | :--- | :--- |
-| [`domain/`](./domain/README.md) | Component Package (Peanut) | Pure DDD core entities (`DataProduct`, `Manifest`, `PackageManifest`), 5-form `ResourceTriad` addressing (`okf://`, Sovereign DNS `<dataset>.<resource>@<catalog>`, `#fragment`), conformance validator (`PE1`–`PE5`, `RULE-01`–`RULE-12`), access governance (`allow_all`, `zero_microdata`, $k$-anonymity), Ed25519/SHA-256/`did:github` crypto, W3C PROV-O lineage DAG, Frictionless/DCAT bridges, and fallback SQL parser. |
-| [`ports/`](./ports/README.md) | Intermediate Blueprint (Hay) | Pure Go interface boundaries divided into [`ports/inbound`](./ports/inbound/README.md) (9 driving service ports) and [`ports/outbound`](./ports/outbound/README.md) (12 driven infrastructure ports). |
-| [`usecases/`](./usecases/README.md) | Component Package (Peanut) | Application orchestration implementing `ports/inbound` plus OKF bundle lifecycle workflows (`InitBundle`, `AddConcept`, `LinkConcepts`, `GenerateIndex`, `AuditBundle`, `BuildGraphAdjacency`, `DiffBundles`, `AttestComputation`, `ExecuteScript`, `ValidateUseCase`, `VisualizeUseCase` with embedded [`usecases/assets`](./usecases/assets/README.md)). |
-| [`adapters/`](./adapters/README.md) | Intermediate Blueprint (Hay) | Driving adapters in [`adapters/inbound`](./adapters/inbound/README.md) ([`cli`](./adapters/inbound/cli/README.md), [`cshared`](./adapters/inbound/cshared/README.md), [`wasm`](./adapters/inbound/wasm/README.md)) and driven adapters in [`adapters/outbound`](./adapters/outbound/README.md) ([`config`](./adapters/outbound/config/README.md), [`engine`](./adapters/outbound/engine/README.md), [`manifests`](./adapters/outbound/manifests/README.md), [`resolvers`](./adapters/outbound/resolvers/README.md), [`storage`](./adapters/outbound/storage/README.md)). |
-| [`cmd/`](./cmd/README.md) | Intermediate Blueprint (Hay) | Standalone `okf` CLI binary entrypoint in [`cmd/okf`](./cmd/okf/README.md). |
+| [`domain/`](./domain/README.md) | Component Package (Peanut) | Pure DDD core entities (`DataProduct`, `Manifest`, `PackageManifest`), implicit W3C YAML-LD `@context` & `_extras` normalization (`w3c_context.go`), bijective translators (`knowledge_export.go`: OKF, DCAT, CKAN, Frictionless, STAC, Schema.org), shared bundle/graph/ZIP utilities (`bundle_graph.go`), 6-form `ResourceTriad` addressing (`triad.go`), conformance validator (`PE1`–`PE5`, `OE6`–`OE7` in `validator.go`), W3C ODRL 2.2 / DPV governance (`policy.go`), and RFC 8785 JCS + Ed25519 / `did:key` / `did:github` crypto (`crypto.go`). |
+| [`ports/`](./ports/README.md) | Intermediate Blueprint (Hay) | Pure Go interface boundaries divided into [`ports/inbound`](./ports/inbound/README.md) (11 driving service ports including `InteractionServicePort` and `TranslationServicePort`) and [`ports/outbound`](./ports/outbound/README.md) (12 driven infrastructure ports). |
+| [`usecases/`](./usecases/README.md) | Component Package (Peanut) | Application orchestration implementing `ports/inbound` (`TranslateUseCase`, `InteractUseCase`, `QueryDataProductUseCase`, `SemanticAlignmentUseCase`, etc.) plus OKF bundle lifecycle workflows (`InitBundle`, `AddConcept`, `LinkConcepts`, `GenerateIndex`, `AuditBundle`, `BuildGraphAdjacency`, `DiffBundles`, `AttestComputation`, `ExecuteScript`, `SyncDataPackageDistributions`, `ValidateUseCase`, `VisualizeUseCase` with embedded [`usecases/assets`](./usecases/assets/README.md)). |
+| [`adapters/`](./adapters/README.md) | Intermediate Blueprint (Hay) | Driving adapters in [`adapters/inbound`](./adapters/inbound/README.md) ([`httpserver`](./adapters/inbound/httpserver/README.md), [`cli`](./adapters/inbound/cli/README.md), [`cshared`](./adapters/inbound/cshared/README.md), [`wasm`](./adapters/inbound/wasm/README.md)) and driven adapters in [`adapters/outbound`](./adapters/outbound/README.md) ([`config`](./adapters/outbound/config/README.md), [`engine`](./adapters/outbound/engine/README.md), [`manifests`](./adapters/outbound/manifests/README.md), [`resolvers`](./adapters/outbound/resolvers/README.md), [`storage`](./adapters/outbound/storage/README.md)). |
+| [`cmd/`](./cmd/README.md) | Intermediate Blueprint (Hay) | Unified `okf` CLI & MCP server entrypoint in [`cmd/okf`](./cmd/okf/README.md). |
 
 ## Interface
 

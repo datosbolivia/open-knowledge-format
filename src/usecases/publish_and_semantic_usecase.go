@@ -2,6 +2,7 @@ package usecases
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -9,6 +10,9 @@ import (
 	"github.com/datosbolivia/open-knowledge-format/src/domain"
 	"github.com/datosbolivia/open-knowledge-format/src/ports/outbound"
 )
+
+// ErrNoExactCorrespondences indicates that filtering out non-transitive skos:closeMatch left zero exact/skos_anchor pairs (§14.3.1).
+var ErrNoExactCorrespondences = errors.New("no exact, direct_concept_ref, or skos_anchor correspondences found for cross-dataset SQL join")
 
 // PublishDatasetUseCase orchestrates publishing an ODKF dataset to multiple platforms.
 type PublishDatasetUseCase struct {
@@ -387,14 +391,15 @@ func (uc *SemanticAlignmentUseCase) GenerateCaseExpression(mapping domain.Semant
 }
 
 // GenerateCrossDatasetJoinSQL builds a deterministic ANSI SQL join predicate that bridges Dataset A and Dataset B
-// using their resolved ValueLabel -> Concept -> SKOS correspondences.
+// using their resolved ValueLabel -> Concept -> SKOS correspondences, failing explicitly with ErrNoExactCorrespondences
+// when zero exact/skos_anchor correspondences exist (§14.3.1).
 func (uc *SemanticAlignmentUseCase) GenerateCrossDatasetJoinSQL(
 	sourceMapping domain.SemanticFieldMapping,
 	sourceAlias string,
 	targetMapping domain.SemanticFieldMapping,
 	targetAlias string,
 	conceptCatalog map[string]domain.ConceptNodeSKOS,
-) string {
+) (string, error) {
 	correspondences := uc.ResolveConceptCorrespondences(sourceMapping, targetMapping, conceptCatalog)
 	srcProjected := domain.SemanticFieldMapping{
 		FieldName:    sourceMapping.FieldName,
@@ -414,10 +419,10 @@ func (uc *SemanticAlignmentUseCase) GenerateCrossDatasetJoinSQL(
 	}
 
 	if len(srcProjected.ValueMapping) == 0 || len(tgtProjected.ValueMapping) == 0 {
-		return ""
+		return "", ErrNoExactCorrespondences
 	}
 
 	leftSQL := uc.GenerateCaseExpression(srcProjected, sourceAlias)
 	rightSQL := uc.GenerateCaseExpression(tgtProjected, targetAlias)
-	return fmt.Sprintf("%s = %s", leftSQL, rightSQL)
+	return fmt.Sprintf("%s = %s", leftSQL, rightSQL), nil
 }

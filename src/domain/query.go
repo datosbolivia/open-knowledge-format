@@ -6,11 +6,12 @@ import (
 
 // QueryRequest specifies a tabular query targeting a Data Product resource.
 type QueryRequest struct {
-	ResourceURI string            `json:"resource_uri"`
-	Query       string            `json:"query"`
-	Select      []string          `json:"select,omitempty"` // column projection; empty means all
-	Filters     map[string]string `json:"filters,omitempty"`
-	Limit       int               `json:"limit,omitempty"`
+	ResourceURI     string            `json:"resource_uri"`
+	Query           string            `json:"query"`
+	Select          []string          `json:"select,omitempty"` // column projection; empty means all
+	Filters         map[string]string `json:"filters,omitempty"`
+	Limit           int               `json:"limit,omitempty"`
+	TrustedIdentity *UserIdentity     `json:"-"` // Injected strictly by trusted host/adapter; never deserialized from caller JSON
 }
 
 // TableBinding defines a table name mapped to a physical resource and format.
@@ -23,10 +24,11 @@ type TableBinding struct {
 
 // QueryOptions configures engine selection, timeouts, and table overrides.
 type QueryOptions struct {
-	Timeout      time.Duration     `json:"timeout,omitempty"`
-	MaxRows      int               `json:"max_rows,omitempty"`
-	EngineName   string            `json:"engine_name,omitempty"` // "duckdb", "inmem", "auto"
-	TableMapping map[string]string `json:"table_mapping,omitempty"`
+	Timeout         time.Duration     `json:"timeout,omitempty"`
+	MaxRows         int               `json:"max_rows,omitempty"`
+	EngineName      string            `json:"engine_name,omitempty"` // "duckdb", "inmem", "auto"
+	TableMapping    map[string]string `json:"table_mapping,omitempty"`
+	TrustedIdentity *UserIdentity     `json:"-"` // Injected strictly by trusted host/adapter; never deserialized from caller JSON
 }
 
 // SQLQueryRequest encapsulates a full ANSI/DuckDB SQL query with unresolved or resolved triads.

@@ -215,6 +215,11 @@
     badgesEl.appendChild(makeBadge(status, "status-" + status));
     const tier = data.trust_tier || "unverified";
     badgesEl.appendChild(makeBadge(tier.replace(/-/g, " "), "trust-" + tier));
+    if (data.authenticity_status && data.authenticity_status !== "unsigned") {
+      badgesEl.appendChild(
+        makeBadge(data.authenticity_status.replace(/-/g, " "), "auth-" + data.authenticity_status)
+      );
+    }
     if (data.stale) {
       const label = data.stale_after ? `stale (since ${data.stale_after})` : "stale";
       badgesEl.appendChild(makeBadge(label, "stale"));
@@ -263,7 +268,7 @@
     const html = marked.parse(body, { breaks: false, gfm: true });
     const bodyEl = document.getElementById("detail-body");
     bodyEl.innerHTML = html;
-    rewriteInternalLinks(bodyEl);
+    rewriteInternalLinks(bodyEl, data);
 
     const bl = backlinks[conceptId] || [];
     const blSection = document.getElementById("detail-backlinks");
@@ -303,21 +308,37 @@
     return event.at ? `${event.by} · ${event.at}` : String(event.by);
   }
 
-  function rewriteInternalLinks(root) {
+  function rewriteInternalLinks(root, nodeData) {
+    const linkMap = (nodeData && nodeData.internal_links) || {};
+    const currentId = (nodeData && nodeData.id) || "";
     root.querySelectorAll("a[href]").forEach((a) => {
       const href = a.getAttribute("href");
       if (!href) return;
-      if (href.startsWith("/") && href.endsWith(".md")) {
-        const target = href.slice(1, -3);
-        if (nodeIndex[target]) {
-          a.className = "internal";
-          a.setAttribute("href", "javascript:void(0)");
-          a.addEventListener("click", (e) => {
-            e.preventDefault();
-            showDetail(target);
-          });
-          return;
+      let target = linkMap[href];
+      if (!target && !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href)) {
+        const cleanPath = href.split("#")[0].split("?")[0];
+        if (cleanPath.toLowerCase().endsWith(".md")) {
+          if (cleanPath.startsWith("/")) {
+            target = cleanPath.slice(1, -3);
+          } else {
+            const parts = currentId.includes("/") ? currentId.split("/").slice(0, -1) : [];
+            for (const seg of cleanPath.slice(0, -3).split("/")) {
+              if (!seg || seg === ".") continue;
+              if (seg === "..") parts.pop();
+              else parts.push(seg);
+            }
+            target = parts.join("/");
+          }
         }
+      }
+      if (target && nodeIndex[target]) {
+        a.className = "internal";
+        a.setAttribute("href", "javascript:void(0)");
+        a.addEventListener("click", (e) => {
+          e.preventDefault();
+          showDetail(target);
+        });
+        return;
       }
       a.className = "external";
       a.setAttribute("target", "_blank");

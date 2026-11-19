@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/csv"
@@ -274,45 +273,7 @@ func (e *InMemTabularQueryEngine) ExecuteSQL(ctx context.Context, req domain.SQL
 }
 
 func extractZipEntryInMem(zipData []byte, fragment string) ([]byte, string, error) {
-	zr, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to open ZIP archive: %w", err)
-	}
-	cleanFrag := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(fragment), "#"))
-	var selected *zip.File
-	var names []string
-	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
-		}
-		names = append(names, f.Name)
-		fLower := strings.ToLower(strings.TrimPrefix(f.Name, "/"))
-		if cleanFrag != "" {
-			if fLower == cleanFrag || strings.ToLower(filepath.Base(f.Name)) == cleanFrag {
-				selected = f
-				break
-			}
-		} else if selected == nil {
-			selected = f
-		}
-	}
-	if selected == nil {
-		return nil, "", fmt.Errorf("subresource %q not found inside ZIP archive; available files: %v", fragment, names)
-	}
-	rc, err := selected.Open()
-	if err != nil {
-		return nil, "", err
-	}
-	defer rc.Close()
-	data, err := io.ReadAll(rc)
-	if err != nil {
-		return nil, "", err
-	}
-	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(selected.Name)), ".")
-	if ext == "" {
-		ext = "csv"
-	}
-	return data, ext, nil
+	return domain.ExtractZIPMember(zipData, fragment, domain.DefaultMaxZIPMemberBytes)
 }
 
 // selectSingleBinding resolves the single table referenced by the query from the

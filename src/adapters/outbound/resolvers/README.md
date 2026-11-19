@@ -16,7 +16,7 @@ Implements [`outbound.CatalogResolverPort`](../../../ports/outbound/README.md) (
 ## Invariants
 
 - **Port Decoupling (`[node_resolver.go:NodeDataProductResolver]`)**: Depends strictly on `outbound.UnifiedMetadataReaderPort` rather than concrete `manifests` implementations.
-- **Multi-Link `llms.txt` Resolution (`[llmstxt_resolver.go:parseLLMSTxt]`)**: Extracts the primary `[Title](URI)` link using non-greedy URL matching `([^)\s]+)` and resolves relative paths against the catalog's base URL.
+- **Shared Bilingual `llms.txt` Resolution (`[domain/catalog.go:ParseLLMSTxtCatalog]`)**: Delegates `llms.txt` Markdown parsing to `domain.ParseLLMSTxtCatalog` (recognizing English and Spanish `Sub-Catalogs`/`Catálogos Federados` and `Datasets`/`Conjuntos de Datos` headings) and resolves relative entry URIs against `catalogURL`.
 
 ## Side Effects
 

@@ -33,10 +33,14 @@ Package `inbound` ([`services.go`](./services.go)) defines the primary driving (
   - `ExportFrictionlessDataPackage(ctx context.Context, dp *domain.DataProduct) ([]byte, error)`: Exports an ODKF `DataProduct` to Frictionless `datapackage.json` format while preserving ODKF extension keys.
   - `ExportCKANDataPackage(ctx context.Context, dp *domain.DataProduct) ([]byte, error)`: Backwards-compatible alias for exporting to Frictionless `datapackage.json`.
   - `ExportDCAT(ctx context.Context, dp *domain.DataProduct) ([]byte, error)`: Exports an ODKF `DataProduct` to W3C DCAT JSON-LD format.
+- **`[interact.go:InteractionServicePort]`** (`[interact.go:ContractExecutionRequest]`, `[interact.go:ContractExecutionResult]`)
+  - `ExecuteContract(ctx context.Context, req ContractExecutionRequest) (*ContractExecutionResult, error)`: Dispatches declarative `okf-cli`/`owl-cli` or `openapi`/`http`/`sparql` contracts declared on an OKF concept under W3C ODRL 2.2 / DPV action governance (`TrustedIdentity` tagged `json:"-"`).
+- **`[interact.go:TranslationServicePort]`** (`[interact.go:TranslationOptions]`)
+  - `Translate(ctx context.Context, input []byte, opts TranslationOptions) ([]byte, error)`: Bijectively translates metadata manifests across OKF Markdown, W3C DCAT JSON-LD, CKAN, Frictionless Data Package, STAC, Schema.org, and optional external `--via` CLI translator plugins while preserving foreign attributes in `_extras`.
 
 ## Invariants
 
-- **Pure Interface Boundary (`[services.go:CatalogServicePort]`–`[services.go:InteroperabilityServicePort]`)**: Contains strictly Go `interface` declarations and zero implementation logic.
+- **Pure Port Boundary (`[services.go:CatalogServicePort]`–`[interact.go:TranslationServicePort]`)**: Contains strictly Go `interface` declarations and request/result DTOs with zero implementation logic.
 - **Dependency Direction**: Depends exclusively on `context` and [`github.com/datosbolivia/open-knowledge-format/src/domain`](../../domain/README.md). Never imports `src/usecases` or `src/adapters`.
 - **Context Propagation**: All I/O-capable operations accept `context.Context` as their first parameter to enforce cancellation and timeout propagation from driving adapters.
 

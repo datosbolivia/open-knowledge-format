@@ -2,11 +2,11 @@
 
 ## Overview & Role
 
-Composition root for the `datamesh` CLI binary ([`main.go`](./main.go)), multi-protocol HTTP REST / CORS proxy / Model Context Protocol (MCP) JSON-RPC 2.0 server ([`serve.go`](./serve.go)), and network/filesystem boundary guards ([`security.go`](./security.go)).
+Composition root for the backward-compatible `datamesh` CLI binary ([`main.go`](./main.go)), delegating HTTP REST / CORS proxy / Model Context Protocol (MCP) JSON-RPC 2.0 serving ([`serve.go`](./serve.go)) and network/filesystem boundary guards ([`security.go`](./security.go)) to the shared [`../httpserver`](../httpserver/README.md) package.
 
 ## Interface
 
-- **CLI Entrypoint (`[main.go:main]`)**: Dispatches subcommands `catalog [url]`, `search <keyword> [url]`, `get <uri_or_url>`, `sql "<SELECT ...>"`, `query <resource_uri> [--filter k=v] [--limit N]`, `validate <target>` (exits `2` when `!report.Valid`), `lineage [target] [--format|-f ascii|mermaid|json]`, `config`, and `serve [--port|-p 8000] [--host 127.0.0.1]`.
+- **CLI Entrypoint (`[main.go:main]`)**: Dispatches subcommands `catalog [url]`, `search <keyword> [url]`, `get <uri_or_url>`, `translate <file> --to <fmt> [--from FMT] [--via BIN]`, `exec <concept_or_triad> [--contract NAME] [--param k=v]`, `sql "<SELECT ...>"`, `query <resource_uri> [--filter k=v] [--limit N]`, `validate <target>` (exits `2` when `!report.Valid`), `lineage [target] [--format|-f ascii|mermaid|json]`, `config`, and `serve [--port|-p 8000] [--host 127.0.0.1] [--bundle .]`.
 - **HTTP & MCP Server (`[serve.go:ServerConfig]`, `[serve.go:StartDataMeshServer]`)**:
   - `GET /health`: Service status and version (`0.3.0-dev.2`).
   - `GET /.well-known/datamesh.json`, `GET /.well-known/okf.json`: Sovereign node discovery metadata (`schema_version`, `catalog`, `auth`, `capabilities`).

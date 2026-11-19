@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ func NewValidateUseCase(timeout time.Duration) *ValidateUseCase {
 	}
 }
 
-// Validate inspects a path (file or bundle directory), URL, or triad string.
+// Validate inspects a path (file or bundle directory), HTTP(S) URL, or canonical 6-form triad string.
 func (uc *ValidateUseCase) Validate(ctx context.Context, target string) (*domain.ValidationReport, error) {
 	trimmed := strings.TrimSpace(target)
 	if trimmed == "" {
@@ -38,21 +39,26 @@ func (uc *ValidateUseCase) Validate(ctx context.Context, target string) (*domain
 		if err != nil {
 			return nil, fmt.Errorf("invalid url: %w", err)
 		}
-		req.Header.Set("User-Agent", "datamesh-sdk/0.2 (Go Validator)")
+		req.Header.Set("User-Agent", "okf-core/0.3 (Validator)")
 		resp, err := uc.httpClient.Do(req)
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch url: %w", err)
 		}
 		defer resp.Body.Close()
 
-		bodyBytes, err := io.ReadAll(resp.Body)
+		bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, domain.DefaultMaxZIPMemberBytes))
 		if err != nil {
 			return nil, fmt.Errorf("failed to read response body: %w", err)
 		}
 		return domain.ValidateConceptContent(string(bodyBytes), trimmed), nil
 	}
 
-	// 2. Local filesystem path
+	// 2. Disallowed remote schemes (e.g. file://, ftp://) -> report RULE-08 / OE6 violation
+	if strings.Contains(trimmed, "://") && !strings.HasPrefix(strings.ToLower(trimmed), "okf://") && !strings.HasPrefix(strings.ToLower(trimmed), "odkf://") && !strings.HasPrefix(strings.ToLower(trimmed), "datamesh://") {
+		return domain.ValidateTriad(trimmed), nil
+	}
+
+	// 3. Local filesystem path
 	if fi, err := os.Stat(trimmed); err == nil {
 		if fi.IsDir() {
 			return domain.ValidateBundle(trimmed)
@@ -64,11 +70,31 @@ func (uc *ValidateUseCase) Validate(ctx context.Context, target string) (*domain
 		return domain.ValidateConceptContent(string(contentBytes), trimmed), nil
 	}
 
-	// 3. Fallback: check if it's a canonical triad
-	if strings.Contains(trimmed, ":") || strings.Contains(trimmed, "/") {
+	// 4. Reject obvious missing local file paths ("./foo", "../bar", "/abs/path", "dir/concept.md", "missing.geojson")
+	// before attempting canonical triad validation.
+	if looksLikeLocalPath(trimmed) {
+		return nil, fmt.Errorf("target '%s' not found as local file/directory or valid URL", trimmed)
+	}
+
+	// 5. Canonical 6-form triad validation (colon, slash, Sovereign DNS dataset.resource@catalog, okf://, 2-part dot dataset.resource)
+	if _, pErr := domain.ParseTriad(trimmed); pErr == nil || strings.ContainsAny(trimmed, ":/@") {
 		return domain.ValidateTriad(trimmed), nil
 	}
 
-	// 4. File not found
 	return nil, fmt.Errorf("target '%s' not found as local file/directory or valid URL", trimmed)
+}
+
+func looksLikeLocalPath(s string) bool {
+	if strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") || strings.HasPrefix(s, "/") || strings.Contains(s, "\\") {
+		return true
+	}
+	if strings.Contains(s, "://") || strings.Contains(s, "@") {
+		return false
+	}
+	basePart := strings.SplitN(s, "#", 2)[0]
+	ext := strings.TrimPrefix(filepath.Ext(basePart), ".")
+	if ext != "" && domain.IsKnownFileExtension(ext) {
+		return true
+	}
+	return false
 }

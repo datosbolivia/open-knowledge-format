@@ -127,3 +127,101 @@ func unsupportedSQLError(sqlQuery string) error {
 		sqlQuery,
 	)
 }
+
+// NormalizeSQLCanonical produces a deterministic canonical SQL string per SPEC.md §14.7.1:
+// strips '--' line comments and '/* ... */' block comments, preserves single-quoted ('...'),
+// double-quoted ("..."), and backtick-quoted (`...`) literals/identifiers verbatim without
+// altering their case, uppercases unquoted SQL tokens, collapses runs of whitespace to a single
+// ASCII space, and trims trailing semicolons and surrounding spaces.
+func NormalizeSQLCanonical(sql string) string {
+	var out strings.Builder
+	out.Grow(len(sql))
+	n := len(sql)
+	pendingSpace := false
+
+	emitSpaceIfNeeded := func() {
+		if out.Len() > 0 {
+			pendingSpace = true
+		}
+	}
+
+	flushPendingSpace := func() {
+		if pendingSpace && out.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		pendingSpace = false
+	}
+
+	for i := 0; i < n; {
+		ch := sql[i]
+
+		// 1. Whitespace
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			emitSpaceIfNeeded()
+			i++
+			continue
+		}
+
+		// 2. Line comment: -- ... \n
+		if ch == '-' && i+1 < n && sql[i+1] == '-' {
+			i += 2
+			for i < n && sql[i] != '\n' {
+				i++
+			}
+			emitSpaceIfNeeded()
+			continue
+		}
+
+		// 3. Block comment: /* ... */
+		if ch == '/' && i+1 < n && sql[i+1] == '*' {
+			i += 2
+			for i+1 < n && !(sql[i] == '*' && sql[i+1] == '/') {
+				i++
+			}
+			if i+1 < n {
+				i += 2
+			} else {
+				i = n
+			}
+			emitSpaceIfNeeded()
+			continue
+		}
+
+		// 4. Quoted segments ('...', "...", `...`) preserved verbatim
+		if ch == '\'' || ch == '"' || ch == '`' {
+			flushPendingSpace()
+			quote := ch
+			out.WriteByte(quote)
+			i++
+			for i < n {
+				c := sql[i]
+				out.WriteByte(c)
+				i++
+				if c == quote {
+					if i < n && sql[i] == quote {
+						out.WriteByte(sql[i])
+						i++
+						continue
+					}
+					break
+				}
+			}
+			continue
+		}
+
+		// 5. Unquoted character (uppercased ASCII letters)
+		flushPendingSpace()
+		if ch >= 'a' && ch <= 'z' {
+			out.WriteByte(ch - ('a' - 'A'))
+		} else {
+			out.WriteByte(ch)
+		}
+		i++
+	}
+
+	res := strings.TrimSpace(out.String())
+	for strings.HasSuffix(res, ";") {
+		res = strings.TrimSpace(strings.TrimSuffix(res, ";"))
+	}
+	return res
+}

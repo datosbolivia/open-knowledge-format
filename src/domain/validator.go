@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -57,11 +56,10 @@ func (r *ValidationReport) AddIssue(code string, sev Severity, msg string, path 
 }
 
 var (
-	sha256Regex       = regexp.MustCompile(`^sha256:[a-fA-F0-9]{64}$`)
-	triadRegex        = regexp.MustCompile(`^([a-zA-Z0-9_\-\.]+[:/][a-zA-Z0-9_\-\. ]+([:/][a-zA-Z0-9_\-\. ]+)?|(?:"[^"]+"|[a-zA-Z0-9_\-\.]+)\.[a-zA-Z0-9_\-\.]+@[a-zA-Z0-9_\-\.]+|(?:okf|odkf|datamesh)://[a-zA-Z0-9_\-\./]+|https?://[^\s#]+)(#[a-zA-Z0-9_\-\./]+)?$`)
-	actorRegex        = regexp.MustCompile(`^([^<]+<[^>]+@[\w\.-]+>|https?://[^\s]+|[a-zA-Z0-9_\-\.]+/[a-zA-Z0-9_\-\.]+|(agent|user|process|human|team):[a-zA-Z0-9_\-\.@/]+)$`)
-	isoDurationRegex  = regexp.MustCompile(`^P(?:\d+Y)?(?:\d+M)?(?:\d+W)?(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?$`)
-	markdownLinkRegex = regexp.MustCompile(`\[[^\]]*\]\(([^)]+\.md)\)`)
+	sha256Regex      = regexp.MustCompile(`^sha256:[a-fA-F0-9]{64}$`)
+	actorRegex       = regexp.MustCompile(`^([^<]+<[^>]+@[\w\.-]+>|https?://[^\s]+|[a-zA-Z0-9_\-\.]+/[a-zA-Z0-9_\-\.]+|(agent|user|process|human|team|did):[a-zA-Z0-9_\-\.@/:]+)$`)
+	isoDurationRegex = regexp.MustCompile(`^P(?:\d+Y)?(?:\d+M)?(?:\d+W)?(?:\d+D)?(?:T(?:\d+H)?(?:\d+M)?(?:\d+S)?)?$`)
+	uriSchemeRegex   = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9+\-.]*):`)
 
 	validPolicies = map[string]bool{
 		"allow_all":      true,
@@ -82,6 +80,7 @@ var (
 		"iso19115":     true,
 		"stac":         true,
 		"graphql":      true,
+		"sparql":       true,
 		"flight_sql":   true,
 		"odrl":         true,
 		"opa":          true,
@@ -91,6 +90,7 @@ var (
 		"owl":          true,
 		"rdf":          true,
 		"ckan":         true,
+		"schema-org":   true,
 	}
 	validStatusMap = map[string]bool{
 		"draft":      true,
@@ -182,41 +182,13 @@ type RelationSpec struct {
 	Target string `yaml:"target" json:"target"` // Path or URI
 }
 
-type ConceptFrontmatter struct {
-	Type         string                 `yaml:"type"`
-	Title        string                 `yaml:"title"`
-	Description  string                 `yaml:"description"`
-	Resource     string                 `yaml:"resource"`
-	Tags         StringList             `yaml:"tags"`
-	Timestamp    string                 `yaml:"timestamp"`
-	Status       string                 `yaml:"status"`
-	Supersedes   string                 `yaml:"supersedes"`
-	SupersededBy string                 `yaml:"superseded_by"`
-	StaleAfter   string                 `yaml:"stale_after"`
-	Sources      []interface{}          `yaml:"sources"`
-	Relations    []RelationSpec         `yaml:"relations"`
-	Generated    *GeneratedSpec         `yaml:"generated"`
-	Verified     VerificationList       `yaml:"verified"`
-	Freshness    *FreshnessSpec         `yaml:"freshness"`
-	SKOS         StringList             `yaml:"skos"`
-	ExactMatch   StringList             `yaml:"exact_match"`
-	CloseMatch   StringList             `yaml:"close_match"`
-	Broader      StringList             `yaml:"broader"`
-	Dimensions   StringList             `yaml:"dimensions"`
-	Contracts    []ContractSpec         `yaml:"contracts"`
-	Lineage      *LineageSpec           `yaml:"lineage"`
-	Policy       interface{}            `yaml:"policy"`
-	Policies     []PolicySpec           `yaml:"policies"`
-	Signatures   []Signature            `yaml:"signatures"`
-	Extra        map[string]interface{} `yaml:",inline"`
-}
-
 type ContractSpec struct {
 	Type       string                 `yaml:"type" json:"type"`
 	Path       string                 `yaml:"path" json:"path"`
 	Ref        string                 `yaml:"ref" json:"ref"`
 	Binary     string                 `yaml:"binary,omitempty" json:"binary,omitempty"`
 	Subcommand string                 `yaml:"subcommand,omitempty" json:"subcommand,omitempty"`
+	Action     string                 `yaml:"action,omitempty" json:"action,omitempty"`
 	Inputs     []CLIInputParam        `yaml:"inputs,omitempty" json:"inputs,omitempty"`
 	Outputs    *CLIOutputSpec         `yaml:"outputs,omitempty" json:"outputs,omitempty"`
 	Inline     map[string]interface{} `yaml:"inline" json:"inline"`
@@ -236,23 +208,70 @@ type TransformationSpec struct {
 	Hash string `yaml:"hash" json:"hash"`
 }
 
+type ConceptFrontmatter struct {
+	Type         string                            `yaml:"type"`
+	Title        string                            `yaml:"title"`
+	Description  string                            `yaml:"description"`
+	Resource     string                            `yaml:"resource"`
+	License      string                            `yaml:"license"`
+	Nature       string                            `yaml:"nature"`
+	Tags         StringList                        `yaml:"tags"`
+	Timestamp    string                            `yaml:"timestamp"`
+	Status       string                            `yaml:"status"`
+	Supersedes   string                            `yaml:"supersedes"`
+	SupersededBy string                            `yaml:"superseded_by"`
+	StaleAfter   string                            `yaml:"stale_after"`
+	Sources      []interface{}                     `yaml:"sources"`
+	Relations    []RelationSpec                    `yaml:"relations"`
+	Generated    *GeneratedSpec                    `yaml:"generated"`
+	Verified     VerificationList                  `yaml:"verified"`
+	Freshness    *FreshnessSpec                    `yaml:"freshness"`
+	SKOS         StringList                        `yaml:"skos"`
+	ExactMatch   StringList                        `yaml:"exact_match"`
+	CloseMatch   StringList                        `yaml:"close_match"`
+	Broader      StringList                        `yaml:"broader"`
+	Dimensions   StringList                        `yaml:"dimensions"`
+	Contracts    []ContractSpec                    `yaml:"contracts"`
+	Lineage      *LineageSpec                      `yaml:"lineage"`
+	Policy       interface{}                       `yaml:"policy"`
+	Policies     []PolicySpec                      `yaml:"policies"`
+	Signatures   []Signature                       `yaml:"signatures"`
+	Extras       map[string]map[string]interface{} `yaml:"_extras"`
+	Extra        map[string]interface{}            `yaml:",inline"`
+}
+
 func parseFlexibleTimestamp(ts string) bool {
-	clean := strings.TrimSpace(ts)
-	if clean == "" {
-		return false
+	_, ok := ParseFlexibleTimestamp(ts)
+	return ok
+}
+
+// ValidateRemoteURLScheme enforces OE6 (§14.5): remote URI references must use http:// or https://
+// (allowing sovereign okf:// / odkf:// / datamesh:// triads where appropriate), rejecting file://, ftp://, gopher://, javascript:, data:.
+func ValidateRemoteURLScheme(rawRef string, allowSovereignTriad bool) (hasExplicitScheme bool, err error) {
+	trimmed := strings.TrimSpace(rawRef)
+	if trimmed == "" {
+		return false, nil
 	}
-	formats := []string{
-		time.RFC3339,
-		time.RFC3339Nano,
-		"2006-01-02T15:04:05",
-		"2006-01-02",
+	m := uriSchemeRegex.FindStringSubmatch(trimmed)
+	if len(m) < 2 {
+		return false, nil
 	}
-	for _, f := range formats {
-		if _, err := time.Parse(f, clean); err == nil {
-			return true
+	scheme := strings.ToLower(m[1])
+	// Exclude Windows drive letters ("c:\...") or bare colon triads ("bolivia:censo:votos" without "://")
+	if !strings.Contains(trimmed, "://") && scheme != "javascript" && scheme != "data" && scheme != "mailto" && scheme != "file" && scheme != "gopher" && scheme != "ftp" {
+		return false, nil
+	}
+	switch scheme {
+	case "http", "https":
+		return true, nil
+	case "okf", "odkf", "datamesh":
+		if allowSovereignTriad {
+			return true, nil
 		}
+		return true, fmt.Errorf("scheme '%s://' is not permitted in direct HTTP reference '%s'", scheme, trimmed)
+	default:
+		return true, fmt.Errorf("disallowed URI scheme '%s:' in '%s' (only http:// and https:// are permitted)", scheme, trimmed)
 	}
-	return false
 }
 
 // ResolveBundleRoot walks upward from startPath to find the enclosing OKF bundle root
@@ -318,24 +337,45 @@ func IsPathWithinRoot(rootDir string, targetPath string) bool {
 	return true
 }
 
-func validateLocalPathContainment(targetRef string, filePath string, report *ValidationReport, missingCode string, label string) {
-	if filepath.IsAbs(targetRef) {
+func isLocalFilesystemTarget(filePath string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(filePath))
+	if trimmed == "" || strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+		return false
+	}
+	return true
+}
+
+func validateLocalPathContainment(targetRef string, filePath string, report *ValidationReport, missingCode string, label string) bool {
+	normSlash := strings.ReplaceAll(strings.TrimSpace(targetRef), "\\", "/")
+	if filepath.IsAbs(targetRef) || strings.HasPrefix(normSlash, "/") {
 		report.AddIssue("OE7-PATH-TRAVERSAL", SeverityError, fmt.Sprintf("%s '%s' uses an absolute path outside bundle root", label, targetRef), filePath, 1)
-		return
+		return false
+	}
+	if !isLocalFilesystemTarget(filePath) {
+		for _, seg := range strings.Split(normSlash, "/") {
+			if seg == ".." {
+				report.AddIssue("OE7-PATH-TRAVERSAL", SeverityError, fmt.Sprintf("%s '%s' contains '..' traversal outside bundle root", label, targetRef), filePath, 1)
+				return false
+			}
+		}
+		return true
 	}
 	baseDir := filepath.Dir(filePath)
 	bundleRoot := ResolveBundleRoot(filePath)
-	targetFile := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(targetRef)))
+	targetFile := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(normSlash)))
 	if !IsPathWithinRoot(bundleRoot, targetFile) {
 		report.AddIssue("OE7-PATH-TRAVERSAL", SeverityError, fmt.Sprintf("%s '%s' escapes bundle root '%s'", label, targetRef, bundleRoot), filePath, 1)
-		return
+		return false
 	}
-	if _, err := os.Stat(targetFile); os.IsNotExist(err) {
-		report.AddIssue(missingCode, SeverityWarning, fmt.Sprintf("%s '%s' not found at '%s'", label, targetRef, targetFile), filePath, 1)
+	if missingCode != "" {
+		if _, err := os.Stat(targetFile); os.IsNotExist(err) {
+			report.AddIssue(missingCode, SeverityWarning, fmt.Sprintf("%s '%s' not found at '%s'", label, targetRef, targetFile), filePath, 1)
+		}
 	}
+	return true
 }
 
-// ValidateConceptContent validates an in-memory concept string against OKF/ODKF rules.
+// ValidateConceptContent validates an in-memory concept string against OKF/ODKF v0.3 rules.
 func ValidateConceptContent(content string, filePath string) *ValidationReport {
 	report := &ValidationReport{
 		Valid:  true,
@@ -343,29 +383,32 @@ func ValidateConceptContent(content string, filePath string) *ValidationReport {
 		Issues: make([]ValidationIssue, 0),
 	}
 
-	lines := strings.Split(content, "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		report.AddIssue("PE1-SYNTAX", SeverityError, "Document must begin with YAML frontmatter delimiter '---'", filePath, 1)
-		return report
-	}
-
-	endIdx := -1
-	for i := 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "---" {
-			endIdx = i
-			break
+	frontmatterText, _, hasFM := SplitConceptDocument(content)
+	if !hasFM {
+		lines := strings.Split(content, "\n")
+		if len(lines) == 0 || strings.TrimRight(lines[0], "\r \t") != "---" {
+			report.AddIssue("PE1-SYNTAX", SeverityError, "Document must begin with YAML frontmatter delimiter '---'", filePath, 1)
+		} else {
+			report.AddIssue("PE1-SYNTAX", SeverityError, "Unclosed YAML frontmatter: missing ending delimiter '---'", filePath, len(lines))
 		}
-	}
-
-	if endIdx == -1 {
-		report.AddIssue("PE1-SYNTAX", SeverityError, "Unclosed YAML frontmatter: missing ending delimiter '---'", filePath, len(lines))
 		return report
 	}
 
-	frontmatterText := strings.Join(lines[1:endIdx], "\n")
-	var fm ConceptFrontmatter
-	if err := yaml.Unmarshal([]byte(frontmatterText), &fm); err != nil {
+	var rawMap map[string]interface{}
+	if err := yaml.Unmarshal([]byte(frontmatterText), &rawMap); err != nil {
 		report.AddIssue("RULE-01-YAML", SeverityError, fmt.Sprintf("YAML frontmatter parse error: %v", err), filePath, 1)
+		return report
+	}
+	normMap := NormalizeW3CFrontmatterMap(rawMap)
+	normYAML, err := yaml.Marshal(NormalizeYAMLValue(normMap))
+	if err != nil {
+		report.AddIssue("RULE-01-YAML", SeverityError, fmt.Sprintf("YAML frontmatter normalization error: %v", err), filePath, 1)
+		return report
+	}
+
+	var fm ConceptFrontmatter
+	if err := yaml.Unmarshal(normYAML, &fm); err != nil {
+		report.AddIssue("RULE-01-YAML", SeverityError, fmt.Sprintf("YAML frontmatter decode error: %v", err), filePath, 1)
 		return report
 	}
 
@@ -374,20 +417,42 @@ func ValidateConceptContent(content string, filePath string) *ValidationReport {
 		report.AddIssue("PE2-TYPE-REQUIRED", SeverityError, "Field 'type' is required in concept frontmatter", filePath, 1)
 	}
 
+	// OE6 on sources (handles strings and mapping entries {resource, url, ref})
+	checkSourceURI := func(rawVal string, label string) {
+		if _, sErr := ValidateRemoteURLScheme(rawVal, true); sErr != nil {
+			report.AddIssue("OE6-INVALID-SCHEME", SeverityError, fmt.Sprintf("%s: %v", label, sErr), filePath, 1)
+		}
+	}
+	for idx, src := range fm.Sources {
+		switch sv := src.(type) {
+		case string:
+			checkSourceURI(sv, fmt.Sprintf("sources[%d]", idx))
+		case map[string]interface{}:
+			for _, k := range []string{"resource", "url", "ref"} {
+				if strVal, ok := sv[k].(string); ok && strings.TrimSpace(strVal) != "" {
+					checkSourceURI(strVal, fmt.Sprintf("sources[%d].%s", idx, k))
+				}
+			}
+		}
+	}
+
 	// RULE-03: Semantic Anchors
 	normType := strings.ToLower(strings.TrimSpace(fm.Type))
-	if normType == "dataset" && len(fm.SKOS) == 0 {
+	isDataset := normType == "dataset" || normType == "dcat:dataset"
+	if isDataset && len(fm.SKOS) == 0 {
 		report.AddIssue("RULE-03-SKOS-MISSING", SeverityWarning, "Dataset concept should define at least one ontological anchor in 'skos'", filePath, 1)
 	}
 	for _, s := range fm.SKOS {
 		u, err := url.ParseRequestURI(s)
 		if err != nil || u.Scheme == "" || u.Host == "" {
 			report.AddIssue("RULE-03-SKOS-INVALID", SeverityError, fmt.Sprintf("Invalid URI in skos anchor: '%s'", s), filePath, 1)
+		} else if _, sErr := ValidateRemoteURLScheme(s, false); sErr != nil {
+			report.AddIssue("OE6-INVALID-SCHEME", SeverityError, fmt.Sprintf("skos anchor: %v", sErr), filePath, 1)
 		}
 	}
 
 	// RULE-04 / PE4: Syntactic & Meta-Specification Contracts
-	if normType == "dataset" && len(fm.Contracts) == 0 {
+	if isDataset && len(fm.Contracts) == 0 {
 		report.AddIssue("PE4-CONTRACT-MISSING", SeverityWarning, "Dataset concept defines no syntactic contract in 'contracts'", filePath, 1)
 	}
 	for idx, c := range fm.Contracts {
@@ -397,30 +462,56 @@ func ValidateConceptContent(content string, filePath string) *ValidationReport {
 			report.AddIssue("PE4-CONTRACT-UNKNOWN", SeverityInfo, fmt.Sprintf("Contract[%d] uses custom/extensible specification type '%s'", idx, c.Type), filePath, 1)
 		}
 
-		if strings.HasPrefix(strings.TrimSpace(c.Path), "http://") || strings.HasPrefix(strings.TrimSpace(c.Path), "https://") {
-			report.AddIssue("PE4-REMOTE-IN-PATH", SeverityWarning, fmt.Sprintf("Contract[%d] places remote URL '%s' in 'path'; use 'ref' for remote HTTP/HTTPS URIs", idx, c.Path), filePath, 1)
+		cPath := strings.TrimSpace(c.Path)
+		cRef := strings.TrimSpace(c.Ref)
+
+		if strings.HasPrefix(cPath, "http://") || strings.HasPrefix(cPath, "https://") {
+			report.AddIssue("PE4-REMOTE-IN-PATH", SeverityWarning, fmt.Sprintf("Contract[%d] places remote URL '%s' in 'path'; use 'ref' for remote HTTP/HTTPS URIs", idx, cPath), filePath, 1)
+		}
+		if cPath != "" {
+			if hasScheme, sErr := ValidateRemoteURLScheme(cPath, false); sErr != nil {
+				report.AddIssue("OE6-INVALID-SCHEME", SeverityError, fmt.Sprintf("Contract[%d].path: %v", idx, sErr), filePath, 1)
+			} else if !hasScheme {
+				validateLocalPathContainment(cPath, filePath, report, "PE4-CONTRACT-LOCAL-NOT-FOUND", "Local contract path")
+			}
+		}
+		if cRef != "" {
+			if hasScheme, sErr := ValidateRemoteURLScheme(cRef, true); sErr != nil {
+				report.AddIssue("OE6-INVALID-SCHEME", SeverityError, fmt.Sprintf("Contract[%d].ref: %v", idx, sErr), filePath, 1)
+			} else if !hasScheme {
+				validateLocalPathContainment(cRef, filePath, report, "PE4-CONTRACT-LOCAL-NOT-FOUND", "Local contract ref")
+			}
 		}
 
-		targetRef := strings.TrimSpace(c.Path)
-		if targetRef == "" {
-			targetRef = strings.TrimSpace(c.Ref)
-		}
-		if targetRef == "" && len(c.Inline) == 0 && strings.TrimSpace(c.Binary) == "" && len(c.Inputs) == 0 {
+		if cPath == "" && cRef == "" && len(c.Inline) == 0 && strings.TrimSpace(c.Binary) == "" && len(c.Inputs) == 0 {
 			report.AddIssue("PE4-CONTRACT-PATH", SeverityError, fmt.Sprintf("Contract[%d] must specify 'path', 'ref', 'inline', or 'binary'", idx), filePath, 1)
-		} else if targetRef != "" && !strings.HasPrefix(targetRef, "http://") && !strings.HasPrefix(targetRef, "https://") && filePath != "" {
-			validateLocalPathContainment(targetRef, filePath, report, "PE4-CONTRACT-LOCAL-NOT-FOUND", "Local contract path")
 		}
 	}
 
-	// RULE-05 / PE5: Cryptographic Hash Integrity
+	// RULE-05 / PE5 & OE7: Cryptographic Hash Integrity & Tool Containment
 	if fm.Lineage != nil {
 		for idx, t := range fm.Lineage.Transformations {
+			toolPath := strings.TrimSpace(t.Tool)
+			if toolPath != "" && (strings.Contains(toolPath, "/") || strings.Contains(toolPath, "\\") || strings.Contains(toolPath, "..")) {
+				if hasScheme, sErr := ValidateRemoteURLScheme(toolPath, false); sErr != nil {
+					report.AddIssue("OE6-INVALID-SCHEME", SeverityError, fmt.Sprintf("Transformation[%d].tool: %v", idx, sErr), filePath, 1)
+					continue
+				} else if !hasScheme {
+					if !validateLocalPathContainment(toolPath, filePath, report, "", fmt.Sprintf("Transformation[%d].tool", idx)) {
+						continue
+					}
+				}
+			}
+
 			if strings.TrimSpace(t.Hash) != "" {
 				if !sha256Regex.MatchString(strings.TrimSpace(t.Hash)) {
 					report.AddIssue("PE5-HASH-FORMAT", SeverityError, fmt.Sprintf("Transformation[%d] hash '%s' does not match format 'sha256:<hex64>'", idx, t.Hash), filePath, 1)
-				} else if t.Tool != "" && filePath != "" {
+				} else if toolPath != "" && isLocalFilesystemTarget(filePath) {
+					if !validateLocalPathContainment(toolPath, filePath, report, "", fmt.Sprintf("Transformation[%d].tool", idx)) {
+						continue
+					}
 					baseDir := filepath.Dir(filePath)
-					toolFile := filepath.Join(baseDir, t.Tool)
+					toolFile := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(toolPath)))
 					if fi, err := os.Stat(toolFile); err == nil && !fi.IsDir() {
 						computed, err := computeFileSHA256(toolFile)
 						if err == nil {
@@ -435,7 +526,7 @@ func ValidateConceptContent(content string, filePath string) *ValidationReport {
 		}
 	}
 
-	// RULE-06: Policy Governance (Shorthand Profiles & External Meta-Specification Policies)
+	// RULE-06: Policy Governance (Shorthand Profiles & External W3C ODRL / DPV / Meta-Spec Policies)
 	validatePolicyEntry := func(p PolicySpec, label string) {
 		if strings.TrimSpace(p.Profile) != "" {
 			pNorm := strings.ToLower(strings.TrimSpace(p.Profile))
@@ -443,15 +534,24 @@ func ValidateConceptContent(content string, filePath string) *ValidationReport {
 				report.AddIssue("RULE-06-POLICY-INVALID", SeverityError, fmt.Sprintf("%s profile '%s' is invalid. Must be allow_all, zero_microdata, deny, or a policy URI", label, p.Profile), filePath, 1)
 			}
 		}
-		targetRef := strings.TrimSpace(p.Path)
-		if targetRef == "" {
-			targetRef = strings.TrimSpace(p.Ref)
-		}
-		if strings.TrimSpace(p.Type) == "" && strings.TrimSpace(p.Profile) == "" && targetRef == "" && len(p.Rules) == 0 && len(p.Inline) == 0 {
+		pPath := strings.TrimSpace(p.Path)
+		pRef := strings.TrimSpace(p.Ref)
+		if strings.TrimSpace(p.Type) == "" && strings.TrimSpace(p.Profile) == "" && pPath == "" && pRef == "" && len(p.Rules) == 0 && len(p.Inline) == 0 {
 			report.AddIssue("RULE-06-POLICY-EMPTY", SeverityError, fmt.Sprintf("%s must define 'type', 'profile', 'path', 'ref', 'rules', or 'inline'", label), filePath, 1)
 		}
-		if targetRef != "" && !strings.HasPrefix(targetRef, "http://") && !strings.HasPrefix(targetRef, "https://") && filePath != "" {
-			validateLocalPathContainment(targetRef, filePath, report, "RULE-06-POLICY-LOCAL-NOT-FOUND", "Local policy path")
+		if pPath != "" {
+			if hasScheme, sErr := ValidateRemoteURLScheme(pPath, false); sErr != nil {
+				report.AddIssue("OE6-INVALID-SCHEME", SeverityError, fmt.Sprintf("%s.path: %v", label, sErr), filePath, 1)
+			} else if !hasScheme {
+				validateLocalPathContainment(pPath, filePath, report, "RULE-06-POLICY-LOCAL-NOT-FOUND", "Local policy path")
+			}
+		}
+		if pRef != "" {
+			if hasScheme, sErr := ValidateRemoteURLScheme(pRef, true); sErr != nil {
+				report.AddIssue("OE6-INVALID-SCHEME", SeverityError, fmt.Sprintf("%s.ref: %v", label, sErr), filePath, 1)
+			} else if !hasScheme {
+				validateLocalPathContainment(pRef, filePath, report, "RULE-06-POLICY-LOCAL-NOT-FOUND", "Local policy ref")
+			}
 		}
 	}
 
@@ -469,9 +569,11 @@ func ValidateConceptContent(content string, filePath string) *ValidationReport {
 		case map[string]interface{}:
 			rawBytes, err := yaml.Marshal(pv)
 			if err == nil {
-				var ps PolicySpec
-				if err := yaml.Unmarshal(rawBytes, &ps); err == nil {
-					validatePolicyEntry(ps, "policy")
+				if _, oErr := ParseODRLToGranularPolicy(rawBytes); oErr != nil {
+					var ps PolicySpec
+					if err := yaml.Unmarshal(rawBytes, &ps); err == nil {
+						validatePolicyEntry(ps, "policy")
+					}
 				}
 			}
 		case []interface{}:
@@ -507,18 +609,26 @@ func ValidateConceptContent(content string, filePath string) *ValidationReport {
 		}
 	}
 
-	// RULE-10: Status Enum & Superseded (§5.3)
+	// Cryptographic Signature Verification (W3C eddsa-jcs-2022 / §7 / §14.2)
+	if len(fm.Signatures) > 0 {
+		sigErrs := VerifyConceptSignatures(content, fm.Signatures)
+		for _, sErr := range sigErrs {
+			report.AddIssue("PE5-SIGNATURE-INVALID", SeverityError, sErr.Error(), filePath, 1)
+		}
+	}
+
+	// RULE-10: Status Enum & Superseded (§5.4)
 	if strings.TrimSpace(fm.Status) != "" {
 		stNorm := strings.ToLower(strings.TrimSpace(fm.Status))
 		if !validStatusMap[stNorm] {
-			report.AddIssue("RULE-10-STATUS-UNKNOWN", SeverityWarning, fmt.Sprintf("status '%s' is not in canonical enum (draft, proposed, active, deprecated, retired, superseded)", fm.Status), filePath, 1)
+			report.AddIssue("RULE-10-STATUS-UNKNOWN", SeverityWarning, fmt.Sprintf("status '%s' is not in canonical enum (draft, proposed, active, stable, deprecated, retired, superseded)", fm.Status), filePath, 1)
 		}
 		if stNorm == "superseded" && strings.TrimSpace(fm.SupersededBy) == "" {
 			report.AddIssue("RULE-10-SUPERSEDED-TARGET", SeverityError, "Concept marked as 'superseded' MUST define 'superseded_by' with target path or URI", filePath, 1)
 		}
 	}
 
-	// RULE-11: ISO 8601 Timestamps & Durations (§5.1, §5.4, §5.5)
+	// RULE-11: ISO 8601 Timestamps & Durations (§5.2, §5.5)
 	if strings.TrimSpace(fm.StaleAfter) != "" && !parseFlexibleTimestamp(fm.StaleAfter) {
 		report.AddIssue("RULE-11-EXPIRES-SYNTAX", SeverityWarning, fmt.Sprintf("stale_after '%s' must be a valid ISO 8601 date or timestamp", fm.StaleAfter), filePath, 1)
 	}
@@ -546,7 +656,6 @@ func ValidateConceptContent(content string, filePath string) *ValidationReport {
 		}
 	}
 
-	// Check legacy Timestamp format if present
 	if strings.TrimSpace(fm.Timestamp) != "" && !parseFlexibleTimestamp(fm.Timestamp) {
 		report.AddIssue("RULE-01-TIMESTAMP", SeverityWarning, fmt.Sprintf("Timestamp '%s' does not follow ISO 8601", fm.Timestamp), filePath, 1)
 	}
@@ -554,7 +663,8 @@ func ValidateConceptContent(content string, filePath string) *ValidationReport {
 	return report
 }
 
-// ValidateTriad validates canonical triad addressing syntax.
+// ValidateTriad validates canonical triad addressing syntax across all 6 forms supported by ParseTriad,
+// while rejecting prohibited schemes (such as file://) under OE6 / RULE-08.
 func ValidateTriad(triad string) *ValidationReport {
 	report := &ValidationReport{
 		Valid:  true,
@@ -563,8 +673,16 @@ func ValidateTriad(triad string) *ValidationReport {
 	}
 
 	clean := unwrapOuterQuotes(triad)
-	if !triadRegex.MatchString(clean) {
-		report.AddIssue("RULE-08-TRIAD-SYNTAX", SeverityError, fmt.Sprintf("Triad '%s' does not match canonical pattern 'catalog:dataset:resource' or 'catalog/dataset/resource'", clean), "", 0)
+	if clean == "" {
+		report.AddIssue("RULE-08-TRIAD-SYNTAX", SeverityError, "Triad cannot be empty", "", 0)
+		return report
+	}
+	if _, sErr := ValidateRemoteURLScheme(clean, true); sErr != nil {
+		report.AddIssue("RULE-08-TRIAD-SYNTAX", SeverityError, sErr.Error(), "", 0)
+		return report
+	}
+	if _, err := ParseTriad(clean); err != nil {
+		report.AddIssue("RULE-08-TRIAD-SYNTAX", SeverityError, fmt.Sprintf("Triad '%s' does not match canonical OKF triad forms: %v", clean, err), "", 0)
 	}
 
 	return report
@@ -598,7 +716,11 @@ func ValidateBundle(bundleDir string) (*ValidationReport, error) {
 		}
 
 		baseName := fi.Name()
-		if !strings.HasSuffix(baseName, ".md") {
+		if !strings.HasSuffix(strings.ToLower(baseName), ".md") {
+			return nil
+		}
+		// Repository/package README.md files inside bundle directories are exempt from concept validation
+		if strings.EqualFold(baseName, "readme.md") {
 			return nil
 		}
 
@@ -609,28 +731,24 @@ func ValidateBundle(bundleDir string) (*ValidationReport, error) {
 		}
 		content := string(contentBytes)
 
-		// Check reserved files: index.md and log.md
-		if baseName == "index.md" || baseName == "log.md" {
-			if strings.HasPrefix(strings.TrimSpace(content), "---") {
+		// Check reserved files: index.md and log.md (case-insensitive)
+		if strings.EqualFold(baseName, "index.md") || strings.EqualFold(baseName, "log.md") {
+			if fmText, _, ok := SplitConceptDocument(content); ok {
 				var fm ConceptFrontmatter
-				parts := strings.Split(content, "---")
-				if len(parts) >= 3 {
-					_ = yaml.Unmarshal([]byte(parts[1]), &fm)
-					if fm.Type == "dataset" || fm.Type == "service" {
-						report.AddIssue("PE3-RESERVED-FILE", SeverityWarning, fmt.Sprintf("Reserved file '%s' defines a concept type '%s'", baseName, fm.Type), path, 1)
+				_ = yaml.Unmarshal([]byte(fmText), &fm)
+				if fm.Type == "dataset" || fm.Type == "service" {
+					report.AddIssue("PE3-RESERVED-FILE", SeverityWarning, fmt.Sprintf("Reserved file '%s' defines a concept type '%s'", baseName, fm.Type), path, 1)
+				}
+				if strings.EqualFold(baseName, "index.md") && strings.TrimSpace(fm.Type) != "" {
+					conceptCount++
+					conceptContents[path] = content
+					docReport := ValidateConceptContent(content, path)
+					if !docReport.Valid {
+						report.Valid = false
 					}
-					// Support Root Concept Manifests (e.g. single-dataset ODKF nodes where root index.md carries type: dcat:Dataset / dcat:DataService / dcat:CatalogRecord)
-					if baseName == "index.md" && strings.TrimSpace(fm.Type) != "" {
-						conceptCount++
-						conceptContents[path] = content
-						docReport := ValidateConceptContent(content, path)
-						if !docReport.Valid {
-							report.Valid = false
-						}
-						report.TotalErrors += docReport.TotalErrors
-						report.TotalWarnings += docReport.TotalWarnings
-						report.Issues = append(report.Issues, docReport.Issues...)
-					}
+					report.TotalErrors += docReport.TotalErrors
+					report.TotalWarnings += docReport.TotalWarnings
+					report.Issues = append(report.Issues, docReport.Issues...)
 				}
 			}
 			return nil
@@ -659,50 +777,26 @@ func ValidateBundle(bundleDir string) (*ValidationReport, error) {
 		return report, nil
 	}
 
-	// RULE-12: Directed Graph Cycle Detection across concepts in bundle.
-	// Distinguishes navigational body links (where cycles are valid per SPEC.md §14.5 RULE-07 -> SeverityWarning)
-	// from strict acyclic DAG relations (supersedes, superseded_by, derived_from -> SeverityError).
 	navGraph := make(map[string][]string)
 	dagGraph := make(map[string][]string)
 	for path, content := range conceptContents {
-		dir := filepath.Dir(path)
-		matches := markdownLinkRegex.FindAllStringSubmatch(content, -1)
-		for _, m := range matches {
-			if len(m) >= 2 {
-				targetRef := m[1]
-				if strings.HasPrefix(targetRef, "http://") || strings.HasPrefix(targetRef, "https://") || strings.HasPrefix(targetRef, "#") {
-					continue
-				}
-				var cleanTarget string
-				if strings.HasPrefix(targetRef, "/") {
-					cleanTarget = filepath.Clean(filepath.Join(bundleDir, strings.TrimPrefix(targetRef, "/")))
-				} else {
-					cleanTarget = filepath.Clean(filepath.Join(dir, targetRef))
-				}
+		fmText, body, hasFM := SplitConceptDocument(content)
+		for _, rawHref := range ExtractMarkdownLinkTargets(body) {
+			if cleanTarget, _, _, ok := ResolveBundleMarkdownLink(bundleDir, path, rawHref); ok {
 				if _, exists := conceptContents[cleanTarget]; exists && cleanTarget != path {
 					navGraph[path] = append(navGraph[path], cleanTarget)
 				}
 			}
 		}
 
-		// Extract strict DAG edges from frontmatter (supersedes, superseded_by, relations[rel=derived_from|supersedes|in_catalog])
-		parts := strings.Split(content, "---")
-		if len(parts) >= 3 {
+		if hasFM {
 			var fm ConceptFrontmatter
-			if err := yaml.Unmarshal([]byte(parts[1]), &fm); err == nil {
+			if err := yaml.Unmarshal([]byte(fmText), &fm); err == nil {
 				addDAGEdge := func(ref string) {
-					ref = strings.TrimSpace(ref)
-					if ref == "" || strings.HasPrefix(ref, "http://") || strings.HasPrefix(ref, "https://") {
-						return
-					}
-					var targetPath string
-					if strings.HasPrefix(ref, "/") {
-						targetPath = filepath.Clean(filepath.Join(bundleDir, strings.TrimPrefix(ref, "/")))
-					} else {
-						targetPath = filepath.Clean(filepath.Join(dir, ref))
-					}
-					if _, exists := conceptContents[targetPath]; exists && targetPath != path {
-						dagGraph[path] = append(dagGraph[path], targetPath)
+					if cleanTarget, _, _, ok := ResolveBundleMarkdownLink(bundleDir, path, ref); ok {
+						if _, exists := conceptContents[cleanTarget]; exists && cleanTarget != path {
+							dagGraph[path] = append(dagGraph[path], cleanTarget)
+						}
 					}
 				}
 				addDAGEdge(fm.Supersedes)
@@ -717,45 +811,20 @@ func ValidateBundle(bundleDir string) (*ValidationReport, error) {
 		}
 	}
 
-	detectGraphCycles := func(g map[string][]string, sev Severity, code string, label string) {
-		color := make(map[string]int)
-		var hasCycle func(node string, pathStack []string) bool
-		hasCycle = func(node string, pathStack []string) bool {
-			color[node] = 1
-			pathStack = append(pathStack, node)
-
-			for _, neighbor := range g[node] {
-				if color[neighbor] == 1 {
-					cycleStr := ""
-					for _, p := range pathStack {
-						cycleStr += filepath.Base(p) + " -> "
-					}
-					cycleStr += filepath.Base(neighbor)
-					report.AddIssue(code, sev, fmt.Sprintf("%s detected between concepts: %s", label, cycleStr), node, 1)
-					return true
-				}
-				if color[neighbor] == 0 {
-					if hasCycle(neighbor, pathStack) {
-						return true
-					}
-				}
-			}
-
-			color[node] = 2
-			return false
+	for _, cycle := range DetectGraphCycles(dagGraph) {
+		names := make([]string, len(cycle))
+		for i, p := range cycle {
+			names[i] = filepath.Base(p)
 		}
-
-		for node := range conceptContents {
-			if color[node] == 0 {
-				hasCycle(node, nil)
-			}
-		}
+		report.AddIssue("RULE-12-DAG-CYCLE", SeverityError, fmt.Sprintf("Acyclic DAG violation (lineage/supersession cycle) detected between concepts: %s", strings.Join(names, " -> ")), cycle[0], 1)
 	}
-
-	// Strict DAG cycle check (ERROR)
-	detectGraphCycles(dagGraph, SeverityError, "RULE-12-DAG-CYCLE", "Acyclic DAG violation (lineage/supersession cycle)")
-	// Navigational markdown link cycle check (WARNING per SPEC.md §14.5 RULE-07)
-	detectGraphCycles(navGraph, SeverityWarning, "RULE-12-CIRCULAR-REFERENCE", "Circular dependency")
+	for _, cycle := range DetectGraphCycles(navGraph) {
+		names := make([]string, len(cycle))
+		for i, p := range cycle {
+			names[i] = filepath.Base(p)
+		}
+		report.AddIssue("RULE-12-CIRCULAR-REFERENCE", SeverityWarning, fmt.Sprintf("Circular dependency detected between concepts: %s", strings.Join(names, " -> ")), cycle[0], 1)
+	}
 
 	return report, nil
 }

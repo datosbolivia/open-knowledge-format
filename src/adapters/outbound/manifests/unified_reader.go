@@ -12,6 +12,7 @@ import (
 
 	"github.com/datosbolivia/open-knowledge-format/src/domain"
 	"github.com/datosbolivia/open-knowledge-format/src/ports/outbound"
+	"gopkg.in/yaml.v3"
 )
 
 // UnifiedMetadataReader coordinates heterogeneous manifest parsers (JSON, YAML, Markdown, LLMs.txt)
@@ -87,12 +88,16 @@ func (r *UnifiedMetadataReader) ReadNode(ctx context.Context, uriOrPath string) 
 			indexPath = baseDir + "/index.md"
 		}
 	} else {
+		resolvedTarget = strings.TrimPrefix(resolvedTarget, "file://")
+		baseDir = resolvedTarget
 		lower := strings.ToLower(resolvedTarget)
 		if strings.HasSuffix(lower, ".md") && filepath.Base(lower) != "index.md" {
 			isSpecificMarkdownDoc = true
 			indexPath = resolvedTarget
 		}
-		if strings.HasSuffix(baseDir, ".md") || strings.HasSuffix(baseDir, ".json") || strings.HasSuffix(baseDir, ".yaml") || strings.HasSuffix(baseDir, ".yml") {
+		if fi, statErr := os.Stat(baseDir); statErr == nil && !fi.IsDir() {
+			baseDir = filepath.Dir(baseDir)
+		} else if ext := strings.TrimPrefix(filepath.Ext(lower), "."); ext != "" && domain.IsKnownFileExtension(ext) {
 			baseDir = filepath.Dir(baseDir)
 		}
 		if !isSpecificMarkdownDoc {
@@ -222,6 +227,20 @@ func (r *UnifiedMetadataReader) ReadNode(ctx context.Context, uriOrPath string) 
 		manifest.Dimensions = []string{"core"}
 	}
 
+	// Hydrate external PolicySpec Path/Ref files (with OE6 & OE7 checks) so pure domain policy compilation has full payloads
+	manifest.Policies = r.hydratePolicySpecs(ctx, manifest.Policies, baseDir, isURL)
+	if pm, ok := manifest.Policy.(map[string]interface{}); ok {
+		if rawB, mErr := yaml.Marshal(pm); mErr == nil {
+			var singleSpec domain.PolicySpec
+			if yaml.Unmarshal(rawB, &singleSpec) == nil && (singleSpec.Path != "" || singleSpec.Ref != "") {
+				hydrated := r.hydratePolicySpecs(ctx, []domain.PolicySpec{singleSpec}, baseDir, isURL)
+				if len(hydrated) == 1 {
+					manifest.Policy = hydrated[0]
+				}
+			}
+		}
+	}
+
 	cleanDesc := StripOJSBlocks(description)
 	dp, err := domain.NewDataProduct(resolvedTarget, manifest, cleanDesc, resources)
 	if err != nil {
@@ -338,7 +357,7 @@ func (r *UnifiedMetadataReader) ResolveTriad(ctx context.Context, triad domain.R
 	dataset := triad.Dataset
 	resourceName := triad.Resource
 
-	applyFragment := func(resPath string, resFormat string) *domain.ResolvedResource {
+	applyFragment := func(resPath string, resFormat string, dp *domain.DataProduct) *domain.ResolvedResource {
 		finalURI := resPath
 		finalFmt := resFormat
 		if strings.TrimSpace(triad.Fragment) != "" && !strings.Contains(finalURI, "#") {
@@ -353,11 +372,16 @@ func (r *UnifiedMetadataReader) ResolveTriad(ctx context.Context, triad domain.R
 				finalFmt = extFmt
 			}
 		}
-		return &domain.ResolvedResource{
+		resolved := &domain.ResolvedResource{
 			Triad:       triad,
 			PhysicalURI: finalURI,
 			Format:      finalFmt,
 		}
+		if dp != nil {
+			resolved.Policy = dp.Manifest.Policy
+			resolved.Policies = dp.Manifest.Policies
+		}
+		return resolved
 	}
 
 	matchResource := func(resources []domain.Resource, target string) (*domain.Resource, bool) {
@@ -417,20 +441,19 @@ func (r *UnifiedMetadataReader) ResolveTriad(ctx context.Context, triad domain.R
 		if dp, err := r.ReadNode(ctx, dir); err == nil {
 			if len(dp.Resources) > 0 {
 				if matched, ok := matchResource(dp.Resources, resourceName); ok {
-					return applyFragment(matched.Path, matched.Format), nil
+					return applyFragment(matched.Path, matched.Format, dp), nil
 				}
-				// If composite archive has 1 zip resource and triad specifies a #fragment, resolve to that zip + fragment
 				if strings.TrimSpace(triad.Fragment) != "" {
 					for _, res := range dp.Resources {
 						if res.Format == "zip" || strings.HasSuffix(strings.ToLower(res.Path), ".zip") {
-							return applyFragment(res.Path, res.Format), nil
+							return applyFragment(res.Path, res.Format, dp), nil
 						}
 					}
 				}
 			}
 			if len(dp.Manifest.Contracts) > 0 {
 				if cPath, cFmt, ok := matchContract(dp.Manifest.Contracts, dir, resourceName); ok {
-					return applyFragment(cPath, cFmt), nil
+					return applyFragment(cPath, cFmt, dp), nil
 				}
 			}
 		}
@@ -448,7 +471,7 @@ func (r *UnifiedMetadataReader) ResolveTriad(ctx context.Context, triad domain.R
 				if strings.Contains(u, cleanDs) || strings.Contains(rUrl, cleanDs) || t == cleanDs || domain.Slugify(t) == slugDs {
 					if dp, err := r.ReadNode(ctx, entry.ResolvedURL); err == nil && len(dp.Resources) > 0 {
 						if matched, ok := matchResource(dp.Resources, resourceName); ok {
-							return applyFragment(matched.Path, matched.Format), nil
+							return applyFragment(matched.Path, matched.Format, dp), nil
 						}
 					}
 				}
@@ -457,14 +480,67 @@ func (r *UnifiedMetadataReader) ResolveTriad(ctx context.Context, triad domain.R
 	}
 
 	// 3. Fallback to resource name directly
-	return applyFragment(resourceName, inferFormatFromPath(resourceName)), nil
+	return applyFragment(resourceName, inferFormatFromPath(resourceName), nil), nil
+}
+
+func (r *UnifiedMetadataReader) hydratePolicySpecs(ctx context.Context, specs []domain.PolicySpec, baseDir string, isRemoteBase bool) []domain.PolicySpec {
+	if len(specs) == 0 {
+		return specs
+	}
+	out := make([]domain.PolicySpec, len(specs))
+	copy(out, specs)
+	for i := range out {
+		ps := &out[i]
+		if len(ps.Inline) > 0 || (ps.Path == "" && ps.Ref == "") {
+			continue
+		}
+		pType := strings.ToLower(strings.TrimSpace(ps.Type))
+		if pType == "opa" || pType == "rego" || pType == "xacml" {
+			continue
+		}
+		target := strings.TrimSpace(ps.Path)
+		if target == "" {
+			target = strings.TrimSpace(ps.Ref)
+		}
+		var raw []byte
+		if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+			if data, err := r.readData(ctx, target); err == nil {
+				raw = data
+			}
+		} else if _, sErr := domain.ValidateRemoteURLScheme(target, false); sErr == nil {
+			if isRemoteBase {
+				if data, err := r.readData(ctx, strings.TrimSuffix(baseDir, "/")+"/"+strings.TrimPrefix(target, "./")); err == nil {
+					raw = data
+				}
+			} else {
+				bundleRoot := domain.ResolveBundleRoot(baseDir)
+				cand := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(target)))
+				if domain.IsPathWithinRoot(bundleRoot, cand) {
+					if data, err := os.ReadFile(cand); err == nil {
+						raw = data
+					}
+				}
+			}
+		}
+		if len(raw) > 0 {
+			var doc map[string]interface{}
+			if yaml.Unmarshal(raw, &doc) == nil && len(doc) > 0 {
+				if norm, ok := domain.NormalizeYAMLValue(doc).(map[string]interface{}); ok {
+					ps.Inline = norm
+				}
+			}
+		}
+	}
+	return out
 }
 
 func (r *UnifiedMetadataReader) readData(ctx context.Context, target string) ([]byte, error) {
 	if strings.HasPrefix(target, "file://") {
 		return os.ReadFile(strings.TrimPrefix(target, "file://"))
 	}
-	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
+	if hasScheme, sErr := domain.ValidateRemoteURLScheme(target, false); sErr != nil {
+		return nil, sErr
+	} else if !hasScheme {
 		return os.ReadFile(target)
 	}
 
@@ -472,7 +548,7 @@ func (r *UnifiedMetadataReader) readData(ctx context.Context, target string) ([]
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "datamesh-sdk/0.2 (Go-Core Unified Reader)")
+	req.Header.Set("User-Agent", "okf-core/0.3 (Unified Metadata Reader)")
 
 	resp, err := r.httpClient.Do(req)
 	if err != nil {

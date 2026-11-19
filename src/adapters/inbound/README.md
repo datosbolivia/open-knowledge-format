@@ -8,9 +8,10 @@
 
 | Subpackage | Target Artifact | Public Surface |
 | :--- | :--- | :--- |
-| [`cli/`](./cli/README.md) | `datamesh` binary & HTTP/MCP server | Commands: `catalog`, `search`, `get`, `validate`, `sql`, `query`, `lineage`, `serve`, `config`. HTTP routes: `/health`, `/.well-known/datamesh.json`, `/.well-known/okf.json`, `/proxy`, `/api/catalog`, `/api/sql`, `/mcp`. |
-| [`cshared/`](./cshared/README.md) | `c-shared` dynamic library | Exported C symbols: `DataMeshInit`, `DataMeshDiscoverCatalog`, `DataMeshSearchCatalog`, `DataMeshResolveDataProduct`, `DataMeshQueryResource`, `DataMeshExecuteSQL`, `DataMeshValidate`, `DataMeshGetLineage`, `DataMeshLineageGraph`, `DataMeshEvaluatePolicy`, `DataMeshVerifySignature`, `DataMeshComputeEffectivePolicy`, `DataMeshParseOpenSSHKey`, `DataMeshVerifyGitHubIdentity`, `DataMeshResolveConceptCorrespondences`, `DataMeshGenerateCrossDatasetJoinSQL`, `DataMeshDiffBundles`, `DataMeshAttestComputation`, `DataMeshFreeString`. |
-| [`wasm/`](./wasm/README.md) | `js/wasm` module | Global `DataMesh` JS object (`discover`, `search`, `resolve`, `get`, `query`, `executeSQL`, `validate`, `getConfig`). |
+| [`httpserver/`](./httpserver/README.md) | Shared HTTP, Proxy & MCP package | `NewMux`, `StartServer`: `/health`, `/.well-known/okf.json`, `/.well-known/datamesh.json`, `/proxy`, `/api/catalog`, `/api/sql` (`403` on `ErrPolicyViolation`), `/mcp` (built-in + `okf_translate_manifest` + `okf_execute_contract` + dynamic bundle contract tools). |
+| [`cli/`](./cli/README.md) | `datamesh` compatibility binary | Commands: `catalog`, `search`, `get`, `translate`, `exec`, `validate`, `sql`, `query`, `lineage`, `serve`, `config`. |
+| [`cshared/`](./cshared/README.md) | `c-shared` dynamic library | Exported C symbols: `DataMeshInit`, `DataMeshDiscoverCatalog`, `DataMeshSearchCatalog`, `DataMeshResolveDataProduct`, `DataMeshQueryResource`, `DataMeshExecuteSQL`, `DataMeshValidate`, `DataMeshGetLineage`, `DataMeshLineageGraph`, `DataMeshEvaluatePolicy`, `DataMeshVerifySignature`, `DataMeshComputeEffectivePolicy`, `DataMeshParseOpenSSHKey`, `DataMeshVerifyGitHubIdentity`, `DataMeshResolveConceptCorrespondences`, `DataMeshGenerateCrossDatasetJoinSQL`, `DataMeshTranslateManifest`, `DataMeshDiffBundles`, `DataMeshAttestComputation`, `DataMeshFreeString`. |
+| [`wasm/`](./wasm/README.md) | `js/wasm` module | Global `OKF` / `DataMesh` JS objects (`discover`, `search`, `resolve`, `get`, `query`, `executeSQL`, `validate`, `translate`, `getConfig`). |
 
 ## Interface
 

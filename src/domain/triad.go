@@ -9,23 +9,30 @@ import (
 
 var (
 	ErrInvalidTriadFormat = errors.New("invalid triad format: expected '[catalog:]dataset:resource', 'okf://catalog/dataset/resource', or '<dataset>.<resource>@<catalog>'")
-	tableRefSQLRegex      = regexp.MustCompile(`(?i)\b(?:FROM|JOIN)\s+(?:ONLY\s+)?(?:["']([^"']+)["']|([a-zA-Z0-9_\-\.:/@#]+))`)
-	quotedColonRegex      = regexp.MustCompile(`["']([^"':\s]+:[^"']+)["']`)
-	quotedSlashRegex      = regexp.MustCompile(`["']([^"'\s]+/[^"'\s]+)["']`)
-	quotedAtRegex         = regexp.MustCompile(`["']((?:"[^"]+"|[a-zA-Z0-9_\-\.]+)\.[a-zA-Z0-9_\-\.]+@[a-zA-Z0-9_\-\.#/]+)["']`)
+	tableRefSQLRegex      = regexp.MustCompile("(?i)\\b(?:FROM|JOIN)\\s+(?:ONLY\\s+)?(?:[\"'`]([^\"'`]+)[\"'`]|((?:\"[^\"]+\"|[a-zA-Z0-9_\\-\\.:/@#])+))")
+	quotedColonRegex      = regexp.MustCompile("[\"'`]([^\"'`:\\s]+:[^\"'`]+)[\"'`]")
+	quotedSlashRegex      = regexp.MustCompile("[\"'`]([^\"'`\\s]+/[^\"'`\\s]+)[\"'`]")
+	quotedAtRegex         = regexp.MustCompile("[\"'`]((?:\"[^\"]+\"|[a-zA-Z0-9_\\-\\.]+)\\.[a-zA-Z0-9_\\-\\.]+@[a-zA-Z0-9_\\-\\.#/]+)[\"'`]")
 )
 
 var (
 	whitespaceRegex     = regexp.MustCompile(`\s+`)
 	knownFileExtensions = map[string]bool{
 		"csv": true, "tsv": true, "parquet": true, "pq": true,
-		"json": true, "jsonl": true, "yaml": true, "yml": true,
-		"zip": true, "md": true, "db": true, "sqlite": true,
-		"sql": true, "py": true, "sh": true, "txt": true,
+		"json": true, "jsonl": true, "jsonld": true, "yaml": true, "yml": true,
+		"zip": true, "tar": true, "gz": true, "md": true, "db": true, "sqlite": true,
+		"sql": true, "py": true, "sh": true, "r": true, "txt": true,
 		"html": true, "xml": true, "toml": true, "ini": true,
 		"conf": true, "env": true, "pem": true, "key": true, "log": true,
+		"geojson": true, "tif": true, "tiff": true, "gpkg": true, "shp": true,
+		"rego": true, "cwl": true, "avro": true, "pdf": true, "nc": true, "h5": true,
 	}
 )
+
+// IsKnownFileExtension reports whether ext (case-insensitive, without leading dot) is a recognized file extension.
+func IsKnownFileExtension(ext string) bool {
+	return knownFileExtensions[strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))]
+}
 
 // NormalizeTriadSegment cleans and standardizes a triad component to lowercase with hyphens replacing whitespace.
 func NormalizeTriadSegment(s string) string {
@@ -325,13 +332,15 @@ func ParseTriad(raw string) (*ResourceTriad, error) {
 	return nil, ErrInvalidTriadFormat
 }
 
-// ExtractTriadsFromSQL finds all table references formatted as triads or datamesh URIs inside a SQL statement.
+// ExtractTriadsFromSQL finds all table references formatted as triads or datamesh URIs inside a SQL statement,
+// ignoring '--' and '/* ... */' SQL comments.
 func ExtractTriadsFromSQL(sqlQuery string) []ResourceTriad {
+	sqlClean := stripSQLCommentsOnly(sqlQuery)
 	var triads []ResourceTriad
 	seen := make(map[string]bool)
 
 	// 1. Scan FROM and JOIN clauses
-	matches := tableRefSQLRegex.FindAllStringSubmatch(sqlQuery, -1)
+	matches := tableRefSQLRegex.FindAllStringSubmatch(sqlClean, -1)
 	for _, m := range matches {
 		rawRef := m[1]
 		if rawRef == "" {
@@ -352,7 +361,7 @@ func ExtractTriadsFromSQL(sqlQuery string) []ResourceTriad {
 	}
 
 	// 2. Scan quoted strings with colons
-	quotedMatches := quotedColonRegex.FindAllStringSubmatch(sqlQuery, -1)
+	quotedMatches := quotedColonRegex.FindAllStringSubmatch(sqlClean, -1)
 	for _, m := range quotedMatches {
 		if len(m) > 1 {
 			rawRef := strings.TrimSpace(m[1])
@@ -367,7 +376,7 @@ func ExtractTriadsFromSQL(sqlQuery string) []ResourceTriad {
 	}
 
 	// 3. Scan quoted strings with slashes
-	quotedSlashMatches := quotedSlashRegex.FindAllStringSubmatch(sqlQuery, -1)
+	quotedSlashMatches := quotedSlashRegex.FindAllStringSubmatch(sqlClean, -1)
 	for _, m := range quotedSlashMatches {
 		if len(m) > 1 {
 			rawRef := strings.TrimSpace(m[1])
@@ -382,7 +391,7 @@ func ExtractTriadsFromSQL(sqlQuery string) []ResourceTriad {
 	}
 
 	// 4. Scan quoted Sovereign DNS strings (<dataset>.<resource>@<catalog>)
-	quotedAtMatches := quotedAtRegex.FindAllStringSubmatch(sqlQuery, -1)
+	quotedAtMatches := quotedAtRegex.FindAllStringSubmatch(sqlClean, -1)
 	for _, m := range quotedAtMatches {
 		if len(m) > 1 {
 			rawRef := strings.TrimSpace(m[1])
@@ -399,9 +408,62 @@ func ExtractTriadsFromSQL(sqlQuery string) []ResourceTriad {
 	return triads
 }
 
-// ResolvedResource specifies the concrete physical file, URL, and tabular format of a resolved triad.
+func stripSQLCommentsOnly(sql string) string {
+	var b strings.Builder
+	b.Grow(len(sql))
+	n := len(sql)
+	for i := 0; i < n; {
+		if i+1 < n && sql[i] == '-' && sql[i+1] == '-' {
+			i += 2
+			for i < n && sql[i] != '\n' {
+				i++
+			}
+			b.WriteByte(' ')
+			continue
+		}
+		if i+1 < n && sql[i] == '/' && sql[i+1] == '*' {
+			i += 2
+			for i+1 < n && !(sql[i] == '*' && sql[i+1] == '/') {
+				i++
+			}
+			if i+1 < n {
+				i += 2
+			} else {
+				i = n
+			}
+			b.WriteByte(' ')
+			continue
+		}
+		if sql[i] == '\'' || sql[i] == '"' || sql[i] == '`' {
+			q := sql[i]
+			b.WriteByte(q)
+			i++
+			for i < n {
+				c := sql[i]
+				b.WriteByte(c)
+				i++
+				if c == q {
+					if i < n && sql[i] == q {
+						b.WriteByte(sql[i])
+						i++
+						continue
+					}
+					break
+				}
+			}
+			continue
+		}
+		b.WriteByte(sql[i])
+		i++
+	}
+	return b.String()
+}
+
+// ResolvedResource specifies the concrete physical file, URL, format, and resolved dataset governance policies of a triad.
 type ResolvedResource struct {
 	Triad       ResourceTriad `json:"triad"`
 	PhysicalURI string        `json:"physical_uri"`
-	Format      string        `json:"format"` // "parquet", "csv", "json", "tsv"
+	Format      string        `json:"format"` // "parquet", "csv", "json", "tsv", "geojson", etc.
+	Policy      interface{}   `json:"policy,omitempty"`
+	Policies    []PolicySpec  `json:"policies,omitempty"`
 }

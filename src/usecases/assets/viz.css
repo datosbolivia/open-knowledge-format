@@ -133,6 +133,9 @@ dl.frontmatter a { color: #2563eb; word-break: break-all; }
 .badge.trust-unverified { background: #f1f5f9; color: #64748b; border-color: #cbd5e1; }
 .badge.trust-machine-confirmed { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
 .badge.trust-human-reviewed { background: #f5f3ff; color: #6d28d9; border-color: #ddd6fe; }
+.badge.auth-self-signed { background: #ecfeff; color: #0e7490; border-color: #a5f3fc; }
+.badge.auth-trusted-signer { background: #ecfdf5; color: #047857; border-color: #6ee7b7; }
+.badge.auth-invalid { background: #fef2f2; color: #b91c1c; border-color: #fca5a5; }
 .badge.stale { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
 .badge.fresh { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
 

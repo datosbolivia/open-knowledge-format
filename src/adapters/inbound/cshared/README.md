@@ -32,6 +32,7 @@ C-ABI shared library adapter (`package main`, `import "C"` in [`exports.go`](./e
 - **`[exports.go:DataMeshVerifyGitHubIdentity]`**: `DataMeshVerifyGitHubIdentity(didStr *C.char, claimedPubKey *C.char, githubKeysRaw *C.char) *C.char`
 - **`[exports.go:DataMeshResolveConceptCorrespondences]`**: `DataMeshResolveConceptCorrespondences(sourceMappingJSON *C.char, targetMappingJSON *C.char, conceptCatalogJSON *C.char) *C.char`
 - **`[exports.go:DataMeshGenerateCrossDatasetJoinSQL]`**: `DataMeshGenerateCrossDatasetJoinSQL(sourceMappingJSON *C.char, sourceAlias *C.char, targetMappingJSON *C.char, targetAlias *C.char, conceptCatalogJSON *C.char) *C.char`
+- **`[exports.go:DataMeshTranslateManifest]`**: `DataMeshTranslateManifest(contentStr *C.char, sourceFormat *C.char, targetFormat *C.char) *C.char` — Bijectively translates manifests across OKF, W3C DCAT, CKAN, Frictionless, STAC, and Schema.org while preserving `_extras`.
 
 ## Invariants
 

@@ -18,8 +18,8 @@ Static HTML, CSS, and JavaScript template files embedded at compile time into th
 2. **Visual Epistemic Signals (`[viz.js:showDetail]`, `[viz.js:makeBadge]`)**:
    - Deprecated nodes (`status = "deprecated"`) render with reduced opacity (`0.55`).
    - Stale nodes (`stale = true`) render with a dashed red border (`#b91c1c`).
-   - Detail badges display `status`, derived `trust_tier` (`human-reviewed`, `machine-confirmed`, `unverified`), and `stale_after` freshness state.
-3. **Internal Link Rewriting (`[viz.js:rewriteInternalLinks]`)**: Markdown links matching `/<concept>.md` where `<concept>` exists in `nodeIndex` are intercepted to pan/zoom and select the target node inside Cytoscape instead of navigating away.
+   - Detail badges display `status`, derived epistemic `trust_tier` (`human-reviewed`, `machine-confirmed`, `unverified`), cryptographic `authenticity_status` (`trusted-signer`, `self-signed`, `invalid`), and `stale_after` freshness state.
+3. **Internal Link Rewriting (`[viz.js:rewriteInternalLinks]`, `[viz.js:resolveConceptTarget]`)**: Both relative (`../tables/orders.md`, `./schema.md`) and root-relative (`/<concept>.md`) Markdown links matching a concept in `nodeIndex` are intercepted to pan/zoom and select the target node inside Cytoscape instead of navigating away.
 
 ## Side Effects
 

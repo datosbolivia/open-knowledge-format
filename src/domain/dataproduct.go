@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 var (
@@ -12,12 +14,36 @@ var (
 	ErrMissingDimension = errors.New("data product must specify at least one dimension")
 )
 
-// GeneratedSpec models the creation provenance per OKF v0.2 §5.1 & W3C PROV-O.
+// GeneratedSpec models the creation provenance per OKF v0.3 §5.1 & W3C PROV-O.
 type GeneratedSpec struct {
 	By     string   `json:"by,omitempty" yaml:"by,omitempty"`         // Actor: "Name <email>", URL, or agent:<id>
 	At     string   `json:"at,omitempty" yaml:"at,omitempty"`         // ISO 8601 UTC timestamp
 	From   []string `json:"from,omitempty" yaml:"from,omitempty"`     // Input URIs or relative concept paths
 	Recipe string   `json:"recipe,omitempty" yaml:"recipe,omitempty"` // Pipeline script, prompt, or recipe URL
+}
+
+// UnmarshalYAML accepts both structured GeneratedSpec mappings and W3C scalar timestamps/actors.
+func (g *GeneratedSpec) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		var raw string
+		if err := value.Decode(&raw); err != nil {
+			return err
+		}
+		trimmed := strings.TrimSpace(raw)
+		if ts, ok := ParseFlexibleTimestamp(trimmed); ok {
+			g.At = ts.UTC().Format(time.RFC3339)
+		} else {
+			g.By = trimmed
+		}
+		return nil
+	}
+	type plainGenerated GeneratedSpec
+	var p plainGenerated
+	if err := value.Decode(&p); err != nil {
+		return err
+	}
+	*g = GeneratedSpec(p)
+	return nil
 }
 
 // VerificationRecord models an explicit verification assertion per OKF v0.2 §5.2.
@@ -88,16 +114,17 @@ type CLIOutputSpec struct {
 	Description string `json:"description,omitempty" yaml:"description,omitempty"`
 }
 
-// Contract defines a syntactic, service, or CLI contract adhering to OKF/ODKF v0.2+.
-// Supports inline specification, by-reference resolution (path/ref), and OWL-CLI tool definitions.
+// Contract defines a syntactic, service, or CLI contract adhering to OKF/ODKF v0.3.
+// Supports inline specification, by-reference resolution (path/ref), and declarative CLI/API tool definitions.
 type Contract struct {
 	Type       string                 `json:"type" yaml:"type"`
 	Path       string                 `json:"path,omitempty" yaml:"path,omitempty"`
 	Ref        string                 `json:"ref,omitempty" yaml:"ref,omitempty"`               // By-Reference resolution (local path or remote URL)
-	Binary     string                 `json:"binary,omitempty" yaml:"binary,omitempty"`         // For type: owl-cli / okf-cli
-	Subcommand string                 `json:"subcommand,omitempty" yaml:"subcommand,omitempty"` // For type: owl-cli / okf-cli
-	Inputs     []CLIInputParam        `json:"inputs,omitempty" yaml:"inputs,omitempty"`         // For type: owl-cli / okf-cli
-	Outputs    *CLIOutputSpec         `json:"outputs,omitempty" yaml:"outputs,omitempty"`       // For type: owl-cli / okf-cli
+	Binary     string                 `json:"binary,omitempty" yaml:"binary,omitempty"`         // For type: owl-cli / okf-cli / cli_tool
+	Subcommand string                 `json:"subcommand,omitempty" yaml:"subcommand,omitempty"` // For type: owl-cli / okf-cli / cli_tool
+	Action     string                 `json:"action,omitempty" yaml:"action,omitempty"`         // ODRL action capability ("odrl:read", "odrl:aggregate")
+	Inputs     []CLIInputParam        `json:"inputs,omitempty" yaml:"inputs,omitempty"`         // For type: owl-cli / okf-cli / openapi
+	Outputs    *CLIOutputSpec         `json:"outputs,omitempty" yaml:"outputs,omitempty"`       // For type: owl-cli / okf-cli / openapi
 	Inline     map[string]interface{} `json:"inline,omitempty" yaml:"inline,omitempty"`         // Inline contract specification
 }
 
@@ -186,11 +213,21 @@ type ConceptCorrespondence struct {
 // physical unit (QUDT/UCUM), aggregation behavior, and per-ValueLabel concept mappings.
 type SemanticFieldMapping struct {
 	FieldName           string                   `json:"field_name" yaml:"field_name"`
-	ConceptRef          string                   `json:"concept_ref,omitempty" yaml:"concept_ref,omitempty"`
-	Unit                string                   `json:"unit,omitempty" yaml:"unit,omitempty"`                                 // UCUM / QUDT unit code (e.g. "ug/m3", "BOB", "MWh")
-	AggregationBehavior string                   `json:"aggregation_behavior,omitempty" yaml:"aggregation_behavior,omitempty"` // additive, semi_additive, non_additive
-	ValueMapping        map[string]string        `json:"value_mapping,omitempty" yaml:"value_mapping,omitempty"`               // Shorthand: raw_value -> concept_id
-	ValueLabels         []ValueLabelConceptEntry `json:"value_labels,omitempty" yaml:"value_labels,omitempty"`                 // Rich ValueLabel -> Concept -> SKOS definitions
+	ConceptID           string                   `json:"concept_id,omitempty" yaml:"concept_id,omitempty"`                       // Canonical W3C/ODKF v0.3 key
+	ConceptRef          string                   `json:"concept_ref,omitempty" yaml:"concept_ref,omitempty"`                     // Deprecated v0.2 alias for concept_id
+	RDFType             string                   `json:"rdf_type,omitempty" yaml:"rdf_type,omitempty"`                           // Ontological class URI (e.g. schema:AdministrativeArea)
+	Unit                string                   `json:"unit,omitempty" yaml:"unit,omitempty"`                                   // UCUM / QUDT unit code (e.g. "ug/m3", "BOB", "MWh")
+	AggregationBehavior string                   `json:"aggregation_behavior,omitempty" yaml:"aggregation_behavior,omitempty"`   // sum, avg, count, min, max, none, additive, semi_additive, non_additive
+	ValueMapping        map[string]string        `json:"value_mapping,omitempty" yaml:"value_mapping,omitempty"`                 // Shorthand: raw_value -> concept_id
+	ValueLabels         []ValueLabelConceptEntry `json:"value_labels,omitempty" yaml:"value_labels,omitempty"`                   // Rich ValueLabel -> Concept -> SKOS definitions
+}
+
+// EffectiveConceptID returns ConceptID or falls back to deprecated ConceptRef.
+func (m SemanticFieldMapping) EffectiveConceptID() string {
+	if strings.TrimSpace(m.ConceptID) != "" {
+		return strings.TrimSpace(m.ConceptID)
+	}
+	return strings.TrimSpace(m.ConceptRef)
 }
 
 // AttestationVerdict represents the standardized JSON wire contract for Attested Computation verification (§10.2, §12).
@@ -219,7 +256,18 @@ type PublicationTargetResult struct {
 	Error          string `json:"error,omitempty"`
 }
 
-// Signature encapsulates cryptographic authorship proof (SSH / OpenPGP / Ed25519) per PE4, ADR 0015 & SPEC.md §14.2.
+// AuthenticityStatus represents the runtime cryptographic authorship state (orthogonal to epistemic trust_tier, §7).
+type AuthenticityStatus string
+
+const (
+	AuthUnsigned      AuthenticityStatus = "unsigned"
+	AuthSelfSigned    AuthenticityStatus = "self-signed"
+	AuthTrustedSigner AuthenticityStatus = "trusted-signer"
+	AuthInvalid       AuthenticityStatus = "invalid"
+)
+
+// Signature encapsulates cryptographic authorship proof (W3C eddsa-jcs-2022 / did:key / ssh-ed25519) per SPEC.md §7 & §14.2.
+// Verification status is strictly a runtime output and is never persisted on Signature.
 type Signature struct {
 	Signer    string `json:"signer,omitempty" yaml:"signer,omitempty"`
 	Scheme    string `json:"scheme,omitempty" yaml:"scheme,omitempty"`
@@ -228,39 +276,44 @@ type Signature struct {
 	Algorithm string `json:"algorithm,omitempty" yaml:"algorithm,omitempty"`
 	Signature string `json:"signature" yaml:"signature"`
 	SignedAt  string `json:"signed_at,omitempty" yaml:"signed_at,omitempty"`
-	Verified  bool   `json:"verified,omitempty" yaml:"verified,omitempty"`
 }
 
-// Manifest represents the frontmatter header specified in OKF / ODKF v0.2.
+// Manifest represents the W3C YAML-LD frontmatter header specified in OKF / ODKF v0.3 (§14.2, §16.4).
 type Manifest struct {
-	Type           string                 `json:"type" yaml:"type"`
-	Title          string                 `json:"title" yaml:"title"`
-	Description    string                 `json:"description,omitempty" yaml:"description,omitempty"`
-	Resource       string                 `json:"resource,omitempty" yaml:"resource,omitempty"`
-	Tags           StringList             `json:"tags,omitempty" yaml:"tags,omitempty"`
-	Dimensions     StringList             `json:"dimensions" yaml:"dimensions"`
-	SKOS           StringList             `json:"skos,omitempty" yaml:"skos,omitempty"`
-	ExactMatch     StringList             `json:"exact_match,omitempty" yaml:"exact_match,omitempty"`
-	CloseMatch     StringList             `json:"close_match,omitempty" yaml:"close_match,omitempty"`
-	Broader        StringList             `json:"broader,omitempty" yaml:"broader,omitempty"`
-	Nature         string                 `json:"nature,omitempty" yaml:"nature,omitempty"` // structured, semi-structured, unstructured
-	Status         string                 `json:"status,omitempty" yaml:"status,omitempty"` // draft, proposed, active, deprecated, retired, superseded
-	Supersedes     string                 `json:"supersedes,omitempty" yaml:"supersedes,omitempty"` // URI of superseded concept (Popperian falsability)
-	SupersededBy   string                 `json:"superseded_by,omitempty" yaml:"superseded_by,omitempty"`
-	Generated      *GeneratedSpec         `json:"generated,omitempty" yaml:"generated,omitempty"`
-	Verified       []VerificationRecord   `json:"verified,omitempty" yaml:"verified,omitempty"`
-	Freshness      *FreshnessSpec         `json:"freshness,omitempty" yaml:"freshness,omitempty"`
-	Contracts      []Contract             `json:"contracts,omitempty" yaml:"contracts,omitempty"`
-	Policy         interface{}            `json:"policy,omitempty" yaml:"policy,omitempty"`
-	Policies       []PolicySpec           `json:"policies,omitempty" yaml:"policies,omitempty"`
-	SemanticFields []SemanticFieldMapping `json:"semantic_fields,omitempty" yaml:"semantic_fields,omitempty"`
-	Spatial        *SpatialCoverage       `json:"spatial,omitempty" yaml:"spatial,omitempty"`
-	Temporal       *TemporalCoverage      `json:"temporal,omitempty" yaml:"temporal,omitempty"`
-	Quality        *QualityProfile        `json:"quality,omitempty" yaml:"quality,omitempty"`
-	Lineage        Lineage                `json:"lineage" yaml:"lineage"`
-	Emitter        *EpistemicActor        `json:"emitter,omitempty" yaml:"emitter,omitempty"`
-	Attester       *EpistemicActor        `json:"attester,omitempty" yaml:"attester,omitempty"`
-	Signatures     []Signature            `json:"signatures,omitempty" yaml:"signatures,omitempty"`
+	Type           string                            `json:"type" yaml:"type"`
+	Title          string                            `json:"title" yaml:"title"`
+	Description    string                            `json:"description,omitempty" yaml:"description,omitempty"`
+	Resource       string                            `json:"resource,omitempty" yaml:"resource,omitempty"`
+	License        string                            `json:"license,omitempty" yaml:"license,omitempty"`
+	Tags           StringList                        `json:"tags,omitempty" yaml:"tags,omitempty"`
+	Dimensions     StringList                        `json:"dimensions,omitempty" yaml:"dimensions,omitempty"`
+	SKOS           StringList                        `json:"skos,omitempty" yaml:"skos,omitempty"`
+	ExactMatch     StringList                        `json:"exact_match,omitempty" yaml:"exact_match,omitempty"`
+	CloseMatch     StringList                        `json:"close_match,omitempty" yaml:"close_match,omitempty"`
+	Broader        StringList                        `json:"broader,omitempty" yaml:"broader,omitempty"`
+	Nature         string                            `json:"nature,omitempty" yaml:"nature,omitempty"` // tabular, multidimensional, geospatial, document, graph, service_api, model
+	Status         string                            `json:"status,omitempty" yaml:"status,omitempty"` // draft, proposed, active, stable, deprecated, retired, superseded
+	Supersedes     string                            `json:"supersedes,omitempty" yaml:"supersedes,omitempty"`
+	SupersededBy   string                            `json:"superseded_by,omitempty" yaml:"superseded_by,omitempty"`
+	StaleAfter     string                            `json:"stale_after,omitempty" yaml:"stale_after,omitempty"`
+	Sources        []interface{}                     `json:"sources,omitempty" yaml:"sources,omitempty"`
+	Relations      []RelationSpec                    `json:"relations,omitempty" yaml:"relations,omitempty"`
+	Generated      *GeneratedSpec                    `json:"generated,omitempty" yaml:"generated,omitempty"`
+	Verified       []VerificationRecord              `json:"verified,omitempty" yaml:"verified,omitempty"`
+	Freshness      *FreshnessSpec                    `json:"freshness,omitempty" yaml:"freshness,omitempty"`
+	Contracts      []Contract                        `json:"contracts,omitempty" yaml:"contracts,omitempty"`
+	Policy         interface{}                       `json:"policy,omitempty" yaml:"policy,omitempty"`
+	Policies       []PolicySpec                      `json:"policies,omitempty" yaml:"policies,omitempty"`
+	SemanticFields []SemanticFieldMapping            `json:"semantic_fields,omitempty" yaml:"semantic_fields,omitempty"`
+	Spatial        *SpatialCoverage                  `json:"spatial,omitempty" yaml:"spatial,omitempty"`
+	Temporal       *TemporalCoverage                 `json:"temporal,omitempty" yaml:"temporal,omitempty"`
+	Quality        *QualityProfile                   `json:"quality,omitempty" yaml:"quality,omitempty"`
+	Lineage        Lineage                           `json:"lineage,omitempty" yaml:"lineage,omitempty"`
+	Emitter        *EpistemicActor                   `json:"emitter,omitempty" yaml:"emitter,omitempty"`
+	Attester       *EpistemicActor                   `json:"attester,omitempty" yaml:"attester,omitempty"`
+	Signatures     []Signature                       `json:"signatures,omitempty" yaml:"signatures,omitempty"`
+	Extras         map[string]map[string]interface{} `json:"_extras,omitempty" yaml:"_extras,omitempty"`
+	CustomFields   map[string]interface{}            `json:"custom_fields,omitempty" yaml:",inline"`
 }
 
 // DataProduct is the Aggregate Root representing an Open Knowledge Format node.

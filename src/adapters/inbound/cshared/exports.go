@@ -394,8 +394,32 @@ func DataMeshGenerateCrossDatasetJoinSQL(sourceMappingJSON *C.char, sourceAlias 
 	}
 
 	semUC := usecases.NewSemanticAlignmentUseCase()
-	joinSQL := semUC.GenerateCrossDatasetJoinSQL(srcMap, srcAliasStr, tgtMap, tgtAliasStr, catalog)
-	return makeJSONResponse(map[string]interface{}{"join_sql": joinSQL}, nil)
+	joinSQL, err := semUC.GenerateCrossDatasetJoinSQL(srcMap, srcAliasStr, tgtMap, tgtAliasStr, catalog)
+	return makeJSONResponse(map[string]interface{}{"join_sql": joinSQL}, err)
+}
+
+//export DataMeshTranslateManifest
+func DataMeshTranslateManifest(contentStr *C.char, sourceFormat *C.char, targetFormat *C.char) *C.char {
+	ensureInit()
+	if contentStr == nil || targetFormat == nil {
+		return makeJSONResponse(nil, errors.New("missing contentStr or targetFormat for manifest translation"))
+	}
+	srcFmt := "auto"
+	if sourceFormat != nil {
+		if s := strings.TrimSpace(C.GoString(sourceFormat)); s != "" {
+			srcFmt = s
+		}
+	}
+	tgtFmt := strings.TrimSpace(C.GoString(targetFormat))
+	outBytes, err := domain.TranslateManifestBytes([]byte(C.GoString(contentStr)), srcFmt, tgtFmt, "dataset")
+	if err != nil {
+		return makeJSONResponse(nil, err)
+	}
+	return makeJSONResponse(map[string]interface{}{
+		"source_format": srcFmt,
+		"target_format": tgtFmt,
+		"output":        string(outBytes),
+	}, nil)
 }
 
 //export DataMeshDiffBundles

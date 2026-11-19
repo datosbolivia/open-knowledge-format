@@ -227,9 +227,11 @@ The optional **provenance**, **trust**, and **lifecycle** families (§5) and
 the **computation** fields for Attested Computation concepts (§10) may also
 appear.
 
-**Extensions:** Producers MAY include any additional keys. Consumers
-SHOULD preserve unknown keys when round-tripping and MUST NOT reject
-documents with unrecognized fields.
+**Extensions:** Producers MAY include any additional keys at the root or inside
+a namespaced `_extras` mapping (`_extras.<standard_namespace>`, §16.4).
+Consumers MUST preserve unknown root keys and `_extras` namespaces when
+round-tripping or translating across standards and MUST NOT reject documents
+with unrecognized fields.
 
 ### 4.2 Body: The Human-AI Operational Interface
 
@@ -534,15 +536,27 @@ single actor convention:
 - `process:<id>` for an automated process, for example
   `process:finance-nightly`.
 
-Consumers that classify trust (§5.3) key off the `human:` prefix in Level 0
-for descriptive human provenance. In Level 1 and Level 2 profiles (§11,
-§14.2, §14.5), elevated trust tiers (`verified`, `official`) MUST NOT
-rely on string prefixes alone and require verifiable cryptographic
-signatures (`did:key` Ed25519, `did:github:<username>`, or OpenSSH
-`ssh-ed25519` key fingerprints declared in `signatures[]`, verified over
-the SHA-256 digest of the RFC 8785 JSON Canonicalization Scheme (JCS)
-representation of the parsed YAML frontmatter excluding the `signatures`
-key, concatenated with `\n` and the raw UTF-8 Markdown body bytes).
+Consumers maintain **two orthogonal trust axes**:
+
+1. **Epistemic Review Tier (`trust_tier`, §5.3):** Derived from `verified[]`
+   using the three canonical slugs (`unverified`, `machine-confirmed`,
+   `human-reviewed`) across all conformance levels so Level 0 bundles remain
+   consumable without key infrastructure.
+2. **Cryptographic Authenticity (`authenticity_status`, aligned with W3C Data
+   Integrity `eddsa-jcs-2022`):** Evaluated independently over `signatures[]`
+   (`did:key` Ed25519, `did:github:<username>`, hex Ed25519, or OpenSSH
+   `ssh-ed25519`), verified against the SHA-256 digest of the RFC 8785 JSON
+   Canonicalization Scheme (JCS) representation of the parsed YAML frontmatter
+   excluding the `signatures` key, concatenated with `\n` and the raw UTF-8
+   Markdown body bytes. `authenticity_status` resolves to `unsigned` (no
+   signatures), `self-signed` (valid signature against an inline public key /
+   `did:key`, proving payload integrity), `trusted-signer` (valid signature
+   matching a configured root trust anchor in `trust.yaml` or verified
+   `did:github`), or `invalid` (corrupted signature or tampered payload,
+   rejected as `ERROR`). In Level 2 (`level-2-sovereign`) and privileged policy
+   evaluation, elevated authority (`official`, `admin`, `analyst`) MUST require
+   `trusted-signer` verification or trusted host injection and MUST NOT accept
+   self-declared JSON identity strings.
 
 ---
 
@@ -933,32 +947,38 @@ formats without duplicating data.
    - **Metadata (Descriptive & Conceptual):** Defines *what* the knowledge asset represents (domain, titles, dimensions, ontological anchors in SKOS/Wikidata, syntactic contract references).
    - **Paradata (Methodological & Process Context):** Captures *how* the asset was produced, verified, and evolved (creation actor `generated.by`, verification chain `verified[]`, lifecycle `status` / `stale_after`, and cryptographic lineage `lineage.transformations`).
    - **Data (Substantive Payload):** The actual underlying content (tuples, matrices, arrays, columnar Parquet partitions, embeddings, or dynamic API streams).
-4. **Operational Resource Taxonomy (Orthogonal Matrix):**
+4. **Operational Resource Taxonomy (Orthogonal Multimodal Matrix):**
+   - **By Modality (`nature`):**
+     - `tabular` (CSV, TSV, Parquet, Arrow, SQLite, DuckDB), `multidimensional` (SDMX cubes, DDI microdata, NetCDF/HDF5), `geospatial` (GeoJSON, GeoParquet, GeoTIFF, STAC, OGC services), `document` (Markdown, PDF/A, legal/scientific corpora), `graph` (RDF/Turtle, JSON-LD, SPARQL, Property Graphs), `service_api` (OpenAPI REST, GraphQL, Arrow Flight SQL), and `model` (CWL workflows, CLI tools, ML weights).
    - **By Dynamism:**
-     - *Static Resources:* Immutable, content-addressed files (CSV, Parquet, GeoJSON, SQLite, DuckDB, nested ZIP/TAR archives accessible via zero-copy range requests).
-     - *Dynamic Resources:* Continuously flowing or queryable endpoints (REST/GraphQL APIs, Apache Arrow Flight SQL streams, federated live SQL views).
+     - *Static Resources:* Immutable, content-addressed files (CSV, Parquet, GeoJSON, GeoTIFF, RDF dumps, nested ZIP/TAR archives accessible via zero-copy range requests).
+     - *Dynamic Resources:* Continuously flowing or queryable endpoints (REST/GraphQL/SPARQL APIs, Apache Arrow Flight SQL streams, specialized CLI tools).
    - **By Locality:**
      - *Local Resources:* Residing on host filesystem or within packaged bundle.
-     - *Remote Resources:* Hosted across distributed infrastructures (HTTP/S, S3/MinIO buckets, sovereign P2P networks, or CKAN portals).
-5. **Extensible Plugin/Connector Architecture:** The format defines declarative ports, enabling third-party plugins to harvest, translate, and query diverse backend standards seamlessly.
-6. **Zero-Microdata by Design:** Public knowledge nodes and catalogs publish documentation, schemas, dimensions, and contracts. Heavy physical data resides externally or behind access controls. Non-authenticated queries are restricted to aggregate statistics (`COUNT`, `SUM`, `AVG`, `GROUP BY`).
+     - *Remote Resources:* Hosted across distributed infrastructures (HTTP/S, S3/MinIO buckets, sovereign P2P networks, or CKAN/STAC portals).
+5. **Declarative Tool, CLI & API Dispatch Plane:** Rather than embedding domain-specific execution engines (complex SQL dialects, GIS raster processors, statistical runtimes) inside the core specification validator, OKF concepts declare typed CLI (`okf-cli`, `cwl`), API (`openapi`, `sparql`, `flight_sql`), and `Attested Computation` (§10) contracts that runtimes project as callable CLI commands and Model Context Protocol (MCP) tools.
+6. **Zero-Microdata by Design (W3C ODRL 2.2 + DPV):** Public knowledge nodes publish metadata, paradata, schemas, and contracts while prohibiting unauthenticated raw row reads and arbitrary free-text SQL on restricted microdata (`policy: zero_microdata`). Public analytical consumption flows through sanctioned parameterized contracts (`Attested Computation` §10, `okf-cli`, or `dcat:DataService` endpoints tagged `odrl:aggregate` enforcing `min_group_size >= 5`) or isolated external policy engines (`opa`, `duckdb`).
 
-### 14.2 Frontmatter Specification for ODKF Concepts
+### 14.2 Frontmatter Specification for ODKF Concepts (W3C YAML-LD Profile)
 
-In addition to core OKF fields, an ODKF concept document (`type: dataset`, `service`, `indicator`, `catalog`, or `playbook`) supports the following normative fields. ODKF uses lowercase profile type names; core OKF keeps type values unregistered, so consumers MUST tolerate both styles (§4.1).
+An ODKF concept document (`type: dataset`, `service`, `indicator`, `catalog`, `playbook`, or explicit W3C CURIEs such as `dcat:Dataset`, `dcat:DataService`, `skos:Concept`) is a **YAML-LD document** governed by the implicit OKF v0.3 JSON-LD `@context` (`https://openknowledgeformat.org/ns/v0.3.jsonld`, §16.4). Readable short keys map 1:1 to W3C IRIs (`dcterms`, `dcat`, `prov`, `skos`, `odrl`, `dpv`, `dqv`, `qudt`), and parsers MUST accept both short keys and explicit W3C CURIEs (`dcterms:title`, `prov:wasDerivedFrom`, `odrl:hasPolicy`). Legacy v0.2 duplicate keys (`lineage.sources`, `freshness.expires`, `semantic_fields[].concept_ref`) remain accepted as deprecated read-time aliases for `sources`, `stale_after`, and `semantic_fields[].concept_id`.
 
 ```yaml
 ---
-# --- Core OKF Fields (§4.1) ---
-type: dataset                          # REQUIRED. Concept type
-title: Electoral Atlas of Bolivia      # RECOMMENDED. Human-readable title
-description: Official voting statistics # RECOMMENDED. Single-line summary
-license: CC-BY-4.0                     # RECOMMENDED. Reuse rights
-tags: [demography, elections, census]  # OPTIONAL. Categorization tags
-generated: { by: process:ine-export, at: 2026-05-01T00:00:00Z }
+# --- Core OKF / W3C dcterms & PROV-O Fields (§4.1, §5) ---
+type: dcat:Dataset                     # REQUIRED (@type; 'dataset' shorthand also accepted)
+nature: tabular                        # OPTIONAL modality: tabular | multidimensional | geospatial | document | graph | service_api | model
+title: Electoral Atlas of Bolivia      # RECOMMENDED (dcterms:title)
+description: Official voting statistics # RECOMMENDED (dcterms:description)
+license: CC-BY-4.0                     # RECOMMENDED (dcterms:license)
+tags: [demography, elections, census]  # OPTIONAL (dcat:keyword)
+generated: { by: process:ine-export, at: 2026-05-01T00:00:00Z } # prov:qualifiedGeneration
+sources:                               # prov:wasDerivedFrom (canonical; lineage.sources is a deprecated alias)
+  - id: raw-censo
+    resource: https://raw.source.gob.bo/censo_raw.csv
 
-# --- Semantic Anchors (ODKF v0.2) ---
-skos:                                  # RECOMMENDED for datasets. Ontological URIs
+# --- Semantic Anchors (W3C SKOS) ---
+skos:                                  # RECOMMENDED for datasets (skos:exactMatch / dcat:theme)
   - http://www.wikidata.org/entity/Q39825    # Census / Election
   - https://schema.org/GovernmentData
 
@@ -967,16 +987,22 @@ dimensions:                            # OPTIONAL. Analytical dimensions for OLA
   - municipio
   - año
 
-# --- Syntactic Contracts (ODKF v0.3) ---
+# --- Syntactic, Service & CLI Tool Contracts (dcat:conformsTo) ---
 contracts:                             # REQUIRED for active data and service concepts
   - type: datapackage                  # Frictionless DataPackage / Table Schema
     path: datapackage.yaml
-  - type: openapi                      # REST API endpoints (OpenAPI v3 / Springdoc)
+  - type: openapi                      # REST API endpoints (OpenAPI v3.0/v3.1)
     ref: https://api.gob.bo/v3/api-docs
+  - type: okf-cli                      # Declarative specialized CLI tool dispatch (§14.3.2)
+    binary: duckdb
+    action: odrl:aggregate
+    inputs:
+      - { name: departamento, flag: "--depto", type: string, required: true }
+    outputs: { format: json }
   - type: cwl                          # Executable batch tasks / pipelines
     path: tasks/clean_data.cwl
 
-# --- Semantic Fields & Value Labels (ODKF v0.3) ---
+# --- Semantic Fields & Value Labels (W3C SKOS + QUDT/UCUM) ---
 semantic_fields:                       # OPTIONAL. Coded columns mapped to Concept docs
   - field_name: entidad_municipal
     concept_id: presupuesto_2025:concepts/entidad.md
@@ -988,15 +1014,13 @@ semantic_fields:                       # OPTIONAL. Coded columns mapped to Conce
         concept_id: presupuesto_2025:concepts/gam_la_paz.md
         alt_labels: ["GAMLP", "Alcaldía de La Paz"]
 
-# --- Structural Graph Relations (ODKF v0.3) ---
+# --- Structural Graph Relations (W3C PROV-O / DCAT) ---
 relations:                             # OPTIONAL. Acyclic structural edges
   - rel: derived_from                  # derived_from | supersedes | in_catalog | foreign_key | references
     target: censo_2024:ine_poblacion
 
-# --- Lineage & Cryptographic Integrity (ODKF v0.3) ---
+# --- Process Lineage & Transformation Digests (W3C PROV-O) ---
 lineage:
-  sources:                             # Legacy singular key 'source' accepted as deprecated alias
-    - url: https://raw.source.gob.bo/censo_raw.csv
   transformations:
     - step: clean_data
       tool: scripts/clean_data.py
@@ -1004,10 +1028,9 @@ lineage:
   version: 1.0.0
   updated_at: 2026-05-01T12:00:00Z
 
-# --- Governance Policy (ODKF v0.3 Meta-Specification) ---
-# 'policy' accepts shorthand (allow_all | zero_microdata | deny) or a single PolicySpec object.
-# 'policies' accepts an array of PolicySpec objects. When both appear, 'policy' is merged as the
-# first element of 'policies[]' and evaluated with most-restrictive-wins (deny > zero_microdata > allow_all).
+# --- Governance Policy (W3C ODRL 2.2 + W3C DPV) ---
+# 'policy' accepts shorthand (allow_all | zero_microdata | deny) or an ODRL/PolicySpec object.
+# 'policies' accepts an array of PolicySpec objects. Evaluated with most-restrictive-wins (deny > zero_microdata > allow_all).
 policy:
   profile: zero_microdata
   min_group_size: 5
@@ -1017,13 +1040,19 @@ policies:
   - type: opa
     path: policies/privacy_guard.rego
 
-# --- Digital Signatures & Cryptographic Provenance (ODKF v0.3) ---
-# Signatures verify the SHA-256 digest of RFC 8785 JCS(frontmatter without 'signatures') + '\n' + raw UTF-8 body.
-# Verification status is strictly a runtime output and MUST NOT be persisted by producers as 'verified: true'.
+# --- Digital Signatures & Cryptographic Authenticity (W3C eddsa-jcs-2022) ---
+# Signatures verify SHA-256(RFC 8785 JCS(frontmatter without 'signatures') + '\n' + raw UTF-8 body).
+# Verification status ('authenticity_status') is strictly a runtime output and MUST NOT be persisted as 'verified: true'.
 signatures:                            # OPTIONAL. Cryptographic authorship proofs
   - key_id: did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK
-    algorithm: ssh-ed25519             # Signature algorithm
+    algorithm: ssh-ed25519
     signature: AAAAC3NzaC1lZDI1NTE5AAAAI...
+
+# --- Bijective Standard Extension Envelope (§16.4) ---
+_extras:                               # OPTIONAL. Namespaced attributes preserved from/to non-W3C standards
+  ckan:
+    organization_id: ine-bolivia
+    private: false
 ---
 ```
 
@@ -1054,6 +1083,19 @@ To resolve semantic heterogeneity across independent datasets without hardcoding
    - `skos:closeMatch`: One concept's `close_match` URI matches an `exact_match` or `skos` URI of the other concept (non-transitive: two concepts sharing only a `close_match` URI MUST NOT match transitively).
    
    **Transitive Match & Fail-Fast Constraint:** Because `skos:closeMatch` is inherently non-transitive and lacks cardinality constraints, automatic SQL generation (`GenerateCrossDatasetJoinSQL`) MUST exclude `skos:closeMatch` correspondences (restricting automated joins to `direct_concept_ref`, `skos:exactMatch`, and `skos_anchor` unless an explicit exploratory opt-in flag is set). If filtering yields zero exact or verified correspondences, SQL join generation MUST fail with an explicit error rather than falling back to unaligned raw column equality (`source.col = target.col`).
+
+#### 14.3.2 Declarative Tool, CLI & API Interaction Contracts (`okf-cli`, `cwl`, `openapi`, MCP Projection)
+
+To interact with diverse data modalities (`tabular`, `geospatial`, `multidimensional`, `document`, `graph`, `service_api`, `model`) using specialized external software without bloating core validators, `contracts[]` supports declarative operational bindings:
+
+- **`type: okf-cli` / `owl-cli` / `cli_tool`:**
+  - `binary`: REQUIRED executable name or bundle-contained relative path (verified via `OE7` when relative).
+  - `subcommand`: Optional subcommand token (e.g., `query`, `info`).
+  - `action`: Optional ODRL capability class (`odrl:read` default, or `odrl:aggregate` for sanctioned privacy-preserving aggregations on `zero_microdata`).
+  - `inputs[]`: Typed parameter descriptors `{ name, flag, position, type, concept, required, description }` (`type` in `string | integer | number | boolean`). Runtimes MUST validate argument types and pass arguments as discrete `argv` elements directly to OS process execution (`execve` / `exec.CommandContext`), NEVER interpolating caller values into a shell command string (`sh -c`).
+  - `outputs`: Output descriptor `{ format, concept, description }` (`json`, `csv`, `geojson`, `arrow`, `text`).
+- **`type: openapi` / `sparql` / `flight_sql`:** Binds remote HTTP/RPC endpoints governed by `OE6` URL scheme validation and `AuthProviderPort` credentials.
+- **Model Context Protocol (MCP) & CLI Projection:** Conforming MCP servers (`okf serve`) and CLI dispatchers (`okf exec <concept_or_triad> [--param k=v]`) dynamically expose declared operational contracts and `Attested Computation` (§10) nodes as typed, policy-gated tools consumable by AI agents and humans.
 
 ### 14.4 Canonical Triad Addressing
 
@@ -1097,8 +1139,8 @@ Engines MUST accept single-quoted `'bolivia:elecciones:votos'`, double-quoted `"
 #### Consumer / Operational Enforcement Invariants (OE1–OE7)
 
 - **OE1 (Graceful Progressive Disclosure):** Consumers MUST be capable of parsing concept metadata from frontmatter alone without reading the entire body.
-- **OE2 (Format Heterogeneity Tolerance):** Consumers MUST resolve tabular resources regardless of whether the physical target is CSV, TSV, Parquet, or JSON.
-- **OE3 (Zero-Microdata Enforcement):** If a concept or resource declares `policy: zero_microdata` (or merges it via `policies`), consumers MUST refuse unauthenticated raw row-level scans (`SELECT *`), permit only aggregate projections (`COUNT`, `AVG`, `SUM`, `MIN`, `MAX`, `GROUP BY`), and enforce a cohort threshold of `HAVING COUNT(*) >= min_group_size` (default `5`) on grouped queries. Authenticated identities with `admin`, `analyst`, or `official` trust tiers MAY bypass zero-microdata restrictions when authorized.
+- **OE2 (Multimodal Format & Contract Tolerance):** Consumers MUST preserve and resolve concept resources across all declared `nature` modalities (`tabular`, `multidimensional`, `geospatial`, `document`, `graph`, `service_api`, `model`), routing operations either to native lightweight readers (e.g., CSV/JSON inspection) or to the specialized CLI/API contracts declared in `contracts[]` (§14.3.2).
+- **OE3 (W3C ODRL/DPV Zero-Microdata Enforcement):** Policies evaluate natively as W3C ODRL 2.2 + W3C DPV profiles (`allow_all`, `zero_microdata` with `dpv:KAnonymity` / `min_group_size: 5`, `deny`, or explicit `odrl`/`dpv` documents). When `zero_microdata` applies to an unprivileged caller (`public` / `unverified`), runtimes MUST refuse raw row-level reads (`odrl:read`), previews, and arbitrary unverified free-text SQL fail-closed (`ErrPolicyViolation`), permitting analytical consumption only via sanctioned parameterized contracts (`Attested Computation` §10, `okf-cli`, or `openapi` operations explicitly marked `odrl:aggregate` enforcing `min_group_size >= 5`) or isolated external policy engines (`opa`, `duckdb`). Runtimes MUST NOT trust self-declared caller identities in unauthenticated request payloads.
 - **OE4 (Canonical Triad Resolution):** Consumers MUST parse all five canonical triad representations (colon, slash, reverse DNS including quoted dots, sovereign URI, direct URL) including `#fragment` subfile identifiers.
 - **OE5 (Air-Gapped / Offline Fallback):** When operating offline, consumers MUST resolve datasets using local cache (`$OKF_HOME/cache` or `.okf/cache`) without failing due to unavailable remote network endpoints.
 - **OE6 (URL Scheme Guard):** Conforming runtimes dereferencing remote reference fields (`sources`, `contracts[].ref`, `/.well-known/`, HTTP range reads) MUST allow only `https://` (and `http://` when configured for local or intranet catalogs), rejecting `file://`, `gopher://`, and `ftp://` URIs. *(Non-normative Operational Note: Multi-tenant hosted proxy deployments SHOULD additionally reject private RFC 1918, loopback, and cloud metadata `169.254.169.254` IP addresses.)*
@@ -1276,20 +1318,21 @@ Parses and validates multi-standard manifests:
 - `parse_manifest(raw_text: str | bytes) -> DataProductAggregate`: Normalizes YAML frontmatter, JSON Schema, and Frictionless descriptors into the universal domain model.
 - `validate_contracts(aggregate: DataProductAggregate) -> ValidationVerdict`: Evaluates invariant rules PE1-PE5 and OE1-OE5.
 
-#### 16.2.4 `QueryEnginePort`
-Uniform interface for zero-copy analytical execution:
-- `execute_sql(query: SQLStatement, table_bindings: Dict[Triad, URI]) -> ArrowStream`: Executes ANSI SQL across local files, remote streams, and dynamic data services.
-- `project(uri: URI, projections: List[str], filters: List[Predicate]) -> ArrowStream`: Pushes down column selections and row filters to underlying storage engines.
+#### 16.2.4 `QueryEnginePort` & `InteractionPort`
+Multimodal interface for lightweight inspection and declarative tool/service dispatch:
+- `execute_contract(concept: Concept, contract_id: str, params: Dict[str, Any]) -> ExecutionResult`: Validates typed arguments and W3C ODRL/DPV action permissions (`odrl:read` vs `odrl:aggregate`), then dispatches specialized CLIs (`okf-cli`, `cwl` via shell-free `argv` execution) or remote services (`openapi`, `sparql`, `flight_sql`).
+- `execute_sql(query: SQLStatement, table_bindings: Dict[Triad, URI]) -> ArrowStream`: Executes SQL across local tabular previews or external analytical engines (such as DuckDB or Flight SQL).
+- `project(uri: URI, projections: List[str], filters: List[Predicate]) -> ArrowStream`: Pushes down column selections and row filters on authorized `allow_all` tabular resources.
 
 #### 16.2.5 `TrustVerifierPort`
 Self-sovereign trust, cryptographic verification, and provenance checking:
 - `verify_integrity(payload: BinaryStream, expected_hash: HashDigest) -> bool`: Verifies SHA-256 / BLAKE3 cryptographic integrity.
-- `verify_authorship(manifest: Manifest, signature: Signature, key_locator: KeyLocator) -> TrustVerdict`: Verifies Ed25519 or SSH cryptographic signatures against sovereign trust lists or public identity services (e.g., GitHub `.keys`).
+- `verify_authorship(manifest: Manifest, signature: Signature, key_locator: KeyLocator) -> AuthenticityStatus`: Verifies Ed25519 (`did:key`, hex, OpenSSH `ssh-ed25519`, `did:github`) signatures over `SHA-256(JCS + "\n" + body)` into `unsigned | self-signed | trusted-signer | invalid`.
 
 #### 16.2.6 `FormatTranslatorPort`
-Near-lossless translation between OKF and external metadata standards:
-- `translate(concept: Concept, target: Format) -> ExternalManifest`: Emits a DCAT-AP, Frictionless, CKAN, or Arrow/Parquet representation.
-- `round_trip(external: ExternalManifest, source_format: Format) -> Concept`: Rebuilds an OKF concept while preserving unknown keys through the target's extension container (§16.4).
+Bijective, lossless translation between OKF (`W3C + _extras`) and external metadata standards:
+- `translate(concept: Concept, target: Format) -> ExternalManifest`: Emits W3C DCAT v3 JSON-LD, Schema.org Dataset, Frictionless DataPackage, CKAN JSON, STAC JSON, or `llms.txt` natively, or pipes canonical `W3C JSON-LD + _extras` over `stdin`/`stdout` to an external CLI translator plugin for XML/binary standards (`ISO 19115`, `SDMX`, `DDI`, `Parquet`).
+- `round_trip(external: ExternalManifest, source_format: Format) -> Concept`: Parses an external manifest into canonical W3C YAML-LD while preserving all unmapped source attributes inside `_extras.<source_format>` (§16.4).
 
 ### 16.3 Universal Standard Mapping Table
 
@@ -1308,25 +1351,28 @@ The Open Knowledge Format functions as a meta-index bridging disparate internati
 | **Lineage & Provenance** | `prov:wasGeneratedBy` | N/A (Custom fields) | N/A | `prov:Activity`, `prov:Agent` | CWL v1.2 Workflow |
 | **Signature & Cryptographic Trust** | `spdx:checksum` | `hash` (`sha256:...`) | File Metadata Checksum | `prov:wasAttributedTo` | TLS 1.3 Client Certs / SSH |
 
-### 16.4 W3C Baseline Dictionary, Near-Lossless Translation and Open Extensibility
+### 16.4 Implicit W3C YAML-LD `@context`, Bijective `_extras` Translation & Open Extensibility
 
-1. **W3C Standards as Default Recommended Baseline:**
-   - The ODKF profile designates the official **W3C Recommendations** as its default semantic and structural dictionary:
-     - **W3C DCAT v3** (`dcat:Catalog`, `dcat:Dataset`, `dcat:Distribution`, `dcat:DataService`).
-     - **W3C PROV-O** (`prov:wasGeneratedBy`, `prov:wasDerivedFrom`, `prov:wasAttributedTo`).
-     - **W3C SKOS** (`skos:Concept`, `skos:broader`, `skos:related`).
-     - **DCMI / Dublin Core** (`dcterms:title`, `dcterms:description`, `dcterms:license`, `dcterms:issued`).
-   - Consumers and agents SHOULD assume W3C semantic definitions for all standard fields unless explicitly overridden by a domain profile.
+1. **Implicit W3C JSON-LD / YAML-LD `@context` (`https://openknowledgeformat.org/ns/v0.3.jsonld`):**
+   - Every OKF/ODKF frontmatter maps 1:1 to official **W3C Recommendations** without requiring boilerplate `@context` headers in Markdown files:
+     - `type` $\leftrightarrow$ `@type` (`dcat:Dataset`, `dcat:DataService`, `dcat:Catalog`, `skos:Concept`)
+     - `resource` / `id` $\leftrightarrow$ `@id`
+     - `title`, `description`, `license` $\leftrightarrow$ `dcterms:title`, `dcterms:description`, `dcterms:license`
+     - `tags` $\leftrightarrow$ `dcat:keyword`; `contracts` $\leftrightarrow$ `dcat:conformsTo`
+     - `sources` $\leftrightarrow$ `prov:wasDerivedFrom`; `generated` $\leftrightarrow$ `prov:qualifiedGeneration`; `verified` $\leftrightarrow$ `prov:wasAttributedTo`; `lineage.transformations` $\leftrightarrow$ `prov:Activity`
+     - `skos`, `exact_match`, `close_match`, `broader` $\leftrightarrow$ `dcat:theme` / `skos:exactMatch` / `skos:closeMatch` / `skos:broader`
+     - `policy` / `policies` $\leftrightarrow$ `odrl:hasPolicy` (**W3C ODRL 2.2** + **W3C DPV**)
+     - `quality` $\leftrightarrow$ `dqv:hasQualityMeasurement` (**W3C DQV**); `unit` $\leftrightarrow$ **QUDT / UCUM**
 
-2. **Near-Lossless Translation Guarantee:**
-   - When translating an OKF concept or data product across formats (OKF $\leftrightarrow$ W3C DCAT-AP $\leftrightarrow$ Frictionless Data Package $\leftrightarrow$ CKAN $\leftrightarrow$ Apache Arrow), the runtime guarantees **minimal information loss**:
-     - *Syntactic Types & Invariants:* Primitives, nullability, constraints, and foreign keys are preserved.
-     - *Paradata & Provenance:* Methodological attributes (`generated`, `verified`, `status`, `stale_after`, `lineage`) are preserved in designated extension envelopes (`extras` in CKAN, `custom` in Frictionless, `SchemaMetadata` in Arrow/Parquet).
-     - *Zero Deletion of Unknowns:* Translators MUST NOT drop unrecognized keys; they are round-tripped through the extension container.
+2. **Bijective Translation Guarantee via `_extras.<namespace>`:**
+   - When translating across formats ($S_1 \leftrightarrow \text{OKF (W3C + \_extras)} \leftrightarrow S_2$), runtimes guarantee **zero attribute deletion**:
+     - Attributes with a W3C semantic mapping populate the canonical W3C fields.
+     - Standard-specific attributes lacking a direct W3C equivalent are stored losslessly under `_extras.<source_namespace>` (e.g., `_extras.ckan`, `_extras.frictionless`, `_extras.stac`, `_extras.schema_org`).
+     - Re-exporting back to $S_1$ rehydrates `_extras.<s1>` into native $S_1$ fields; cross-compiling to $S_2$ forwards `_extras` into $S_2$'s extension container (`extras` in CKAN, `custom` in Frictionless, `x-okf-extras` in OpenAPI, `ARROW:extension:okf` in Arrow/Parquet).
+     - Arbitrary user-authored root keys in `.md` files (§4.1) are preserved inline across parsing, JCS signing, and serialization.
 
-3. **Open Extensibility Convention:**
-   - Producers are free to attach arbitrary domain-specific metadata (e.g., geospatial ISO 19115 bounding boxes, healthcare HL7/FHIR profiles, or financial SDMX dimensions).
-   - Core conformance already permits arbitrary producer keys (§4.1, §11); the ODKF profile introduces no closed schema. Translators round-trip unknown keys through the target format's extension container instead of rejecting them.
+3. **Open Extensibility & CLI Translator Bridge:**
+   - Core runtimes implement native bidirectional translation for JSON/YAML/Markdown standards (`w3c-jsonld`, `okf-markdown`, `datapackage`, `ckan`, `stac`, `schema-org`, `llms-txt`), and support external CLI plugins (`okf translate --via <executable>`) exchanging canonical `W3C JSON-LD + _extras` over `stdin`/`stdout` for XML or binary standards (`ISO 19115`, `SDMX`, `DDI`, `Parquet`).
 
 ---
 
@@ -1334,7 +1380,7 @@ The Open Knowledge Format functions as a meta-index bridging disparate internati
 
 ### 17.1 Local Script Runner & `OKF_PROVENANCE_OUT` IPC Protocol
 Static declaration of lineage in metadata files inevitably drifts from reality as data engineering pipelines evolve. ODKF v0.3 closes this operational gap through explicit user-initiated local script monitoring:
-1. **Terminal / CLI Runner:** `okf run <script.py|script.sh|query.sql|notebook.ipynb> --target <triad>` executes local scripts explicitly invoked by the user (analogous to `make` or `npm run`; isolation when running untrusted code is delegated to the external OS/container environment) while setting the environment variable `OKF_PROVENANCE_OUT` to a temporary JSONL file path.
+1. **Unified `okf` CLI Entrypoint & Script Runner:** Conforming CLI distributions expose a single unified `okf` entrypoint covering authoring/validation (`init`, `add`, `link`, `validate`, `audit`, `graph`, `index`, `visualize`, `diff`, `attest`), bijective translation (`okf translate`), declarative contract dispatch (`okf exec`), catalog discovery/querying (`okf catalog`, `okf search`, `okf query`), MCP/HTTP serving (`okf serve`), and monitored execution (`okf run [--target <triad>] <script.py|script.sh|query.sql|notebook.ipynb> [script_args...]`, forwarding all arguments after `<script_path>` or `--` directly to the child script while setting `OKF_PROVENANCE_OUT` to a temporary JSONL file path; `datamesh` MAY be retained as a backward-compatible CLI alias).
 2. **SDK Tracking Helpers:** In language SDKs (Python, TypeScript, R), pipelines annotate steps (`@okf.track_lineage(target="dataset:resource")` / `with okf.track(...):`; `@dm.track_lineage` / `dm.track` retained as legacy aliases) that append JSONL records to `$OKF_PROVENANCE_OUT`.
 3. **JSONL Event Contract (`OKF_PROVENANCE_OUT`):** Each non-empty line is a JSON object with `type` in `{input, step, output, distribution, quality, metric, note, drift}` and standard optional fields (`name`, `resource`, `path`, `format`, `sha256`, `bytes`, `rows`, `cols`, `code_hash`, `severity`, `message`, `metrics`, `timestamp`). The runner consumes these events to sync `datapackage.yaml` additively and append execution lineage to `log.md`.
 

@@ -1,8 +1,6 @@
 package manifests
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -52,46 +50,31 @@ func (p *OKFMarkdownParser) ParseManifest(ctx context.Context, data []byte, base
 	}, nil
 }
 
-// ParseOKFFrontmatter extracts OKF domain.Manifest and Markdown body from raw markdown content.
+// ParseOKFFrontmatter extracts OKF domain.Manifest and Markdown body from raw markdown content,
+// normalizing W3C YAML-LD CURIEs and preserving _extras and custom producer fields.
 func ParseOKFFrontmatter(data []byte) (domain.Manifest, string, error) {
 	var manifest domain.Manifest
-	scanner := bufio.NewScanner(bytes.NewReader(data))
+	fmText, body, hasFM := domain.SplitConceptDocument(string(data))
+	if !hasFM || strings.TrimSpace(fmText) == "" {
+		return manifest, strings.TrimSpace(string(data)), errors.New("no YAML frontmatter found delimited by '---'")
+	}
 
-	inFrontmatter := false
-	var frontmatterLines []string
-	var bodyLines []string
-
-	for scanner.Scan() {
-		line := scanner.Text()
-		trimmed := strings.TrimSpace(line)
-
-		if trimmed == "---" {
-			if !inFrontmatter {
-				inFrontmatter = true
-				continue
-			} else {
-				inFrontmatter = false
-				for scanner.Scan() {
-					bodyLines = append(bodyLines, scanner.Text())
+	var rawMap map[string]interface{}
+	if err := yaml.Unmarshal([]byte(fmText), &rawMap); err == nil && len(rawMap) > 0 {
+		normMap := domain.NormalizeW3CFrontmatterMap(rawMap)
+		if normBytes, mErr := yaml.Marshal(domain.NormalizeYAMLValue(normMap)); mErr == nil {
+			var parsed domain.Manifest
+			if yaml.Unmarshal(normBytes, &parsed) == nil && (parsed.Title != "" || parsed.Type != "" || len(parsed.Contracts) > 0 || parsed.Policy != nil || len(parsed.Policies) > 0) {
+				if len(parsed.Dimensions) == 0 {
+					parsed.Dimensions = []string{"core"}
 				}
-				break
+				return parsed, strings.TrimSpace(body), nil
 			}
 		}
-
-		if inFrontmatter {
-			frontmatterLines = append(frontmatterLines, line)
-		} else {
-			bodyLines = append(bodyLines, line)
-		}
 	}
 
-	if len(frontmatterLines) == 0 {
-		return manifest, strings.Join(bodyLines, "\n"), errors.New("no YAML frontmatter found delimited by '---'")
-	}
-
-	manifest = parseManifestFromYAML(frontmatterLines)
-	bodyDesc := strings.TrimSpace(strings.Join(bodyLines, "\n"))
-	return manifest, bodyDesc, nil
+	manifest = parseManifestFromYAML(strings.Split(fmText, "\n"))
+	return manifest, strings.TrimSpace(body), nil
 }
 
 func parseManifestFromYAML(lines []string) domain.Manifest {

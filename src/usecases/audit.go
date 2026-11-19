@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -39,9 +38,7 @@ type AuditReport struct {
 	Passed       bool         `json:"passed"`
 }
 
-var mdRelLinkRegex = regexp.MustCompile(`\[([^\]]*)\]\(([^)#\s]+\.md)(?:#[^)]*)?\)`)
-
-// AuditBundle validates internal consistency, integrity of cross-references, freshness, and absence of broken links.
+// AuditBundle validates internal consistency, integrity of cross-references, freshness, and absence of broken links or cycles.
 func AuditBundle(bundleDir string) (*AuditReport, error) {
 	info, err := os.Stat(bundleDir)
 	if err != nil {
@@ -51,12 +48,15 @@ func AuditBundle(bundleDir string) (*AuditReport, error) {
 		return nil, fmt.Errorf("target '%s' is not a directory", bundleDir)
 	}
 
-	cleanBundleDir := filepath.Clean(bundleDir)
+	cleanBundleDir, err := filepath.Abs(bundleDir)
+	if err != nil {
+		cleanBundleDir = filepath.Clean(bundleDir)
+	}
 
 	type fileInfo struct {
 		relPath   string
 		fullPath  string
-		content   string
+		body      string
 		fm        *domain.ConceptFrontmatter
 		hasFM     bool
 		outLinks  map[string]bool
@@ -77,17 +77,18 @@ func AuditBundle(bundleDir string) (*AuditReport, error) {
 		}
 
 		baseName := fi.Name()
-		if !strings.HasSuffix(baseName, ".md") {
+		if !strings.HasSuffix(strings.ToLower(baseName), ".md") {
 			return nil
 		}
 
-		relPath, err := filepath.Rel(cleanBundleDir, path)
-		if err != nil {
+		relPath, relErr := filepath.Rel(cleanBundleDir, path)
+		if relErr != nil {
 			relPath = path
 		}
+		relPath = filepath.ToSlash(relPath)
 
-		contentBytes, err := os.ReadFile(path)
-		if err != nil {
+		contentBytes, readErr := os.ReadFile(path)
+		if readErr != nil {
 			return nil
 		}
 		content := string(contentBytes)
@@ -95,25 +96,21 @@ func AuditBundle(bundleDir string) (*AuditReport, error) {
 		fiObj := &fileInfo{
 			relPath:  relPath,
 			fullPath: path,
-			content:  content,
+			body:     content,
 			outLinks: make(map[string]bool),
 		}
 
-		// Parse frontmatter if exists
-		lines := strings.Split(content, "\n")
-		if len(lines) >= 3 && strings.TrimSpace(lines[0]) == "---" {
-			endIdx := -1
-			for i := 1; i < len(lines); i++ {
-				if strings.TrimSpace(lines[i]) == "---" {
-					endIdx = i
-					break
-				}
-			}
-			if endIdx != -1 {
-				var fm domain.ConceptFrontmatter
-				if err := yaml.Unmarshal([]byte(strings.Join(lines[1:endIdx], "\n")), &fm); err == nil {
-					fiObj.fm = &fm
-					fiObj.hasFM = true
+		if fmText, bodyText, ok := domain.SplitConceptDocument(content); ok {
+			fiObj.body = bodyText
+			var rawMap map[string]interface{}
+			if yaml.Unmarshal([]byte(fmText), &rawMap) == nil {
+				normMap := domain.NormalizeW3CFrontmatterMap(rawMap)
+				if normYAML, mErr := yaml.Marshal(domain.NormalizeYAMLValue(normMap)); mErr == nil {
+					var fm domain.ConceptFrontmatter
+					if yaml.Unmarshal(normYAML, &fm) == nil {
+						fiObj.fm = &fm
+						fiObj.hasFM = true
+					}
 				}
 			}
 		}
@@ -127,37 +124,56 @@ func AuditBundle(bundleDir string) (*AuditReport, error) {
 	}
 
 	report := &AuditReport{
-		BundleDir:  cleanBundleDir,
+		BundleDir:  filepath.Clean(bundleDir),
 		TotalFiles: len(files),
 		Passed:     true,
 	}
 
-	// 1. Analyze Links and Build Graph
-	for relPath, f := range files {
-		fileDir := filepath.Dir(f.fullPath)
-		matches := mdRelLinkRegex.FindAllStringSubmatch(f.content, -1)
-		for _, m := range matches {
-			if len(m) < 3 {
+	relKeys := make([]string, 0, len(files))
+	for k := range files {
+		relKeys = append(relKeys, k)
+	}
+	sort.Strings(relKeys)
+
+	// 1. Analyze Links and Build Graph (supporting /root.md and relative .md#frag while skipping http(s)://)
+	for _, relPath := range relKeys {
+		f := files[relPath]
+		for _, rawHref := range domain.ExtractMarkdownLinkTargets(f.body) {
+			if domain.IsExternalLinkScheme(rawHref) {
 				continue
 			}
-			rawTarget := m[2]
-			// Resolve target relative to file's directory
-			resolvedTarget := filepath.Clean(filepath.Join(fileDir, rawTarget))
-			targetRel, err := filepath.Rel(cleanBundleDir, resolvedTarget)
-			if err != nil {
-				targetRel = resolvedTarget
+			pathPart := strings.SplitN(strings.SplitN(rawHref, "#", 2)[0], "?", 2)[0]
+			if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(pathPart)), ".md") {
+				continue
 			}
 
-			// Check if target file exists
+			resolvedAbs, _, _, ok := domain.ResolveBundleMarkdownLink(cleanBundleDir, f.fullPath, rawHref)
+			if !ok {
+				report.BrokenLinks++
+				report.Issues = append(report.Issues, AuditIssue{
+					File:     relPath,
+					Severity: SeverityError,
+					Rule:     "BROKEN-LINK",
+					Message:  fmt.Sprintf("Link escapes bundle root or is invalid: '%s'", rawHref),
+				})
+				report.Passed = false
+				continue
+			}
+
+			targetRel, rErr := filepath.Rel(cleanBundleDir, resolvedAbs)
+			if rErr != nil {
+				targetRel = resolvedAbs
+			}
+			targetRel = filepath.ToSlash(targetRel)
+
 			if _, exists := files[targetRel]; !exists {
-				// Target does not exist on disk
-				if _, statErr := os.Stat(resolvedTarget); statErr != nil {
+				if _, statErr := os.Stat(resolvedAbs); statErr != nil {
 					report.BrokenLinks++
 					report.Issues = append(report.Issues, AuditIssue{
 						File:     relPath,
 						Severity: SeverityError,
 						Rule:     "BROKEN-LINK",
-						Message:  fmt.Sprintf("Link points to non-existent target '%s'", rawTarget),
+						Message:  fmt.Sprintf("Link points to non-existent target '%s'", rawHref),
 					})
 					report.Passed = false
 					continue
@@ -165,15 +181,16 @@ func AuditBundle(bundleDir string) (*AuditReport, error) {
 			}
 
 			f.outLinks[targetRel] = true
-			if targetObj, ok := files[targetRel]; ok {
+			if targetObj, exists := files[targetRel]; exists && targetRel != relPath {
 				targetObj.inDegrees++
 			}
 		}
 	}
 
-	// 2. Detect Circular References (RULE-12) & Self-loops
-	checkedPairs := make(map[string]bool)
-	for srcRel, f := range files {
+	// 2. Detect Self-loops (RULE-12-SELF-REF) and General Multi-Hop Directed Cycles (RULE-12-CIRCULAR-REF)
+	adj := make(map[string][]string, len(files))
+	for _, srcRel := range relKeys {
+		f := files[srcRel]
 		for dstRel := range f.outLinks {
 			if srcRel == dstRel {
 				report.CircularRefs++
@@ -181,38 +198,31 @@ func AuditBundle(bundleDir string) (*AuditReport, error) {
 					File:     srcRel,
 					Severity: SeverityWarning,
 					Rule:     "RULE-12-SELF-REF",
-					Message:  fmt.Sprintf("Concept has direct self-referential link to itself"),
+					Message:  "Concept has direct self-referential link to itself",
 				})
 				continue
 			}
-
-			if targetObj, ok := files[dstRel]; ok {
-				if targetObj.outLinks[srcRel] {
-					pairKey := srcRel + "<->" + dstRel
-					reverseKey := dstRel + "<->" + srcRel
-					if !checkedPairs[pairKey] && !checkedPairs[reverseKey] {
-						checkedPairs[pairKey] = true
-						report.CircularRefs++
-						report.Issues = append(report.Issues, AuditIssue{
-							File:     srcRel,
-							Severity: SeverityWarning,
-							Rule:     "RULE-12-CIRCULAR-REF",
-							Message:  fmt.Sprintf("Direct bidirectional circular link between '%s' and '%s'", srcRel, dstRel),
-						})
-					}
-				}
-			}
+			adj[srcRel] = append(adj[srcRel], dstRel)
 		}
 	}
 
-	// 3. Detect Orphan Nodes & Missing Frontmatter & Stale Nodes
-	now := time.Now().UTC()
-	for relPath, f := range files {
-		baseName := filepath.Base(relPath)
-		lower := strings.ToLower(baseName)
-		isSystemFile := lower == "index.md" || lower == "log.md" || lower == "readme.md"
+	for _, cycle := range domain.DetectGraphCycles(adj) {
+		report.CircularRefs++
+		report.Issues = append(report.Issues, AuditIssue{
+			File:     cycle[0],
+			Severity: SeverityWarning,
+			Rule:     "RULE-12-CIRCULAR-REF",
+			Message:  fmt.Sprintf("Directed circular link cycle detected: %s", strings.Join(cycle, " -> ")),
+		})
+	}
 
-		// Frontmatter check
+	// 3. Detect Orphan Nodes, Missing Frontmatter & Stale Nodes (stale_after + deprecated freshness.expires without double counting)
+	now := time.Now().UTC()
+	for _, relPath := range relKeys {
+		f := files[relPath]
+		baseName := filepath.Base(relPath)
+		isSystemFile := domain.IsSystemBundleMarkdown(baseName)
+
 		if !isSystemFile && !f.hasFM {
 			report.Issues = append(report.Issues, AuditIssue{
 				File:     relPath,
@@ -222,9 +232,14 @@ func AuditBundle(bundleDir string) (*AuditReport, error) {
 			})
 		}
 
-		// Orphan node check
 		if !isSystemFile {
-			if len(f.outLinks) == 0 && f.inDegrees == 0 {
+			nonSelfOut := 0
+			for dst := range f.outLinks {
+				if dst != relPath {
+					nonSelfOut++
+				}
+			}
+			if nonSelfOut == 0 && f.inDegrees == 0 {
 				report.OrphanNodes++
 				report.Issues = append(report.Issues, AuditIssue{
 					File:     relPath,
@@ -235,26 +250,29 @@ func AuditBundle(bundleDir string) (*AuditReport, error) {
 			}
 		}
 
-		// Stale / Expired check
-		if f.fm != nil && f.fm.Freshness != nil && f.fm.Freshness.Expires != "" {
-			expiryStr := strings.TrimSpace(f.fm.Freshness.Expires)
-			parsedTime, parseErr := time.Parse(time.RFC3339, expiryStr)
-			if parseErr != nil {
-				parsedTime, parseErr = time.Parse("2006-01-02", expiryStr)
+		if f.fm != nil {
+			var candidates []string
+			if strings.TrimSpace(f.fm.StaleAfter) != "" {
+				candidates = append(candidates, strings.TrimSpace(f.fm.StaleAfter))
 			}
-			if parseErr == nil && now.After(parsedTime) {
-				report.StaleNodes++
-				report.Issues = append(report.Issues, AuditIssue{
-					File:     relPath,
-					Severity: SeverityWarning,
-					Rule:     "STALE-EXPIRED",
-					Message:  fmt.Sprintf("Concept marked expired on %s", expiryStr),
-				})
+			if f.fm.Freshness != nil && strings.TrimSpace(f.fm.Freshness.Expires) != "" {
+				candidates = append(candidates, strings.TrimSpace(f.fm.Freshness.Expires))
+			}
+			for _, expStr := range candidates {
+				if parsedTime, ok := domain.ParseFlexibleTimestamp(expStr); ok && !now.Before(parsedTime) {
+					report.StaleNodes++
+					report.Issues = append(report.Issues, AuditIssue{
+						File:     relPath,
+						Severity: SeverityWarning,
+						Rule:     "STALE-EXPIRED",
+						Message:  fmt.Sprintf("Concept marked stale/expired on %s", expStr),
+					})
+					break
+				}
 			}
 		}
 	}
 
-	// Sort issues by file, then rule
 	sort.Slice(report.Issues, func(i, j int) bool {
 		if report.Issues[i].File == report.Issues[j].File {
 			return report.Issues[i].Rule < report.Issues[j].Rule

@@ -306,12 +306,10 @@ func compareMarkdownConcepts(oldDir, newDir string, report *DiffReport) {
 
 var sqlFenceRegex = regexp.MustCompile("(?s)```(?:sql)?\\s*(SELECT\\b.*?)```|\\n    (SELECT\\b[^\\n]*(?:\\n    [^\\n]+)*)")
 
-// NormalizeSQLCanonical strips extra whitespace, trailing semicolons, and case differences for deterministic AST/token comparison.
+// NormalizeSQLCanonical strips SQL comments, preserves single/double/backtick quoted literals verbatim,
+// uppercases unquoted SQL tokens, collapses whitespace, and trims trailing semicolons (§14.7.1).
 func NormalizeSQLCanonical(sqlText string) string {
-	trimmed := strings.TrimSpace(sqlText)
-	trimmed = strings.TrimSuffix(trimmed, ";")
-	fields := strings.Fields(trimmed)
-	return strings.ToUpper(strings.Join(fields, " "))
+	return domain.NormalizeSQLCanonical(sqlText)
 }
 
 // AttestComputation verifies an Attested Computation concept against an execution receipt JSON or executed SQL query,

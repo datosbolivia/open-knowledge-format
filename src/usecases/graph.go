@@ -24,12 +24,17 @@ type GraphAdjacencyReport struct {
 	Edges     []GraphEdge      `json:"edges"`
 }
 
-var graphLinkWithLabelRegex = regexp.MustCompile(`\[([^\]]+)\]\(([^)#\s]+\.md)(?:#[^)]*)?\)`)
+var graphLinkWithLabelRegex = regexp.MustCompile(`\[([^\]]*)\]\(([^)\s]+)\)`)
 
-// BuildGraphAdjacency extracts nodes and directed edges between concepts in the bundle.
+// BuildGraphAdjacency extracts nodes and directed edges between concepts in the bundle,
+// supporting both root-relative (/path.md) and relative (../path.md#frag) links while skipping external URLs.
 func BuildGraphAdjacency(bundleDir string) (*GraphAdjacencyReport, error) {
 	cleanDir := filepath.Clean(bundleDir)
-	info, err := os.Stat(cleanDir)
+	absDir, err := filepath.Abs(cleanDir)
+	if err != nil {
+		absDir = cleanDir
+	}
+	info, err := os.Stat(absDir)
 	if err != nil {
 		return nil, fmt.Errorf("bundle directory error: %w", err)
 	}
@@ -45,7 +50,7 @@ func BuildGraphAdjacency(bundleDir string) (*GraphAdjacencyReport, error) {
 
 	nodeMap := make(map[string]ConceptSummary)
 
-	err = filepath.Walk(cleanDir, func(path string, fi os.FileInfo, walkErr error) error {
+	err = filepath.Walk(absDir, func(path string, fi os.FileInfo, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -57,49 +62,43 @@ func BuildGraphAdjacency(bundleDir string) (*GraphAdjacencyReport, error) {
 		}
 
 		baseName := fi.Name()
-		if !strings.HasSuffix(baseName, ".md") {
+		if !strings.HasSuffix(strings.ToLower(baseName), ".md") || domain.IsNonConceptBundleFile(baseName) {
 			return nil
 		}
 
-		lower := strings.ToLower(baseName)
-		if lower == "log.md" || lower == "readme.md" {
-			return nil
-		}
-
-		relPath, err := filepath.Rel(cleanDir, path)
-		if err != nil {
+		relPath, rErr := filepath.Rel(absDir, path)
+		if rErr != nil {
 			relPath = path
 		}
+		relPath = filepath.ToSlash(relPath)
 
-		contentBytes, err := os.ReadFile(path)
-		if err != nil {
+		contentBytes, readErr := os.ReadFile(path)
+		if readErr != nil {
 			return nil
 		}
 		content := string(contentBytes)
 
 		var fm domain.ConceptFrontmatter
-		lines := strings.Split(content, "\n")
-		if len(lines) >= 3 && strings.TrimSpace(lines[0]) == "---" {
-			endIdx := -1
-			for i := 1; i < len(lines); i++ {
-				if strings.TrimSpace(lines[i]) == "---" {
-					endIdx = i
-					break
+		body := content
+		if fmText, bodyText, ok := domain.SplitConceptDocument(content); ok {
+			body = bodyText
+			var rawMap map[string]interface{}
+			if yaml.Unmarshal([]byte(fmText), &rawMap) == nil {
+				normMap := domain.NormalizeW3CFrontmatterMap(rawMap)
+				if normYAML, mErr := yaml.Marshal(domain.NormalizeYAMLValue(normMap)); mErr == nil {
+					_ = yaml.Unmarshal(normYAML, &fm)
 				}
-			}
-			if endIdx != -1 {
-				_ = yaml.Unmarshal([]byte(strings.Join(lines[1:endIdx], "\n")), &fm)
 			}
 		}
 
 		title := strings.TrimSpace(fm.Title)
 		if title == "" {
-			title = strings.TrimSuffix(baseName, ".md")
+			title = strings.TrimSuffix(baseName, filepath.Ext(baseName))
 		}
 
 		cType := strings.TrimSpace(fm.Type)
 		if cType == "" {
-			if lower == "index.md" {
+			if strings.EqualFold(baseName, "index.md") {
 				cType = "index"
 			} else {
 				cType = "concept"
@@ -111,7 +110,7 @@ func BuildGraphAdjacency(bundleDir string) (*GraphAdjacencyReport, error) {
 			status = "active"
 		}
 
-		summary := ConceptSummary{
+		nodeMap[relPath] = ConceptSummary{
 			RelativePath: relPath,
 			Type:         cType,
 			Title:        title,
@@ -120,27 +119,36 @@ func BuildGraphAdjacency(bundleDir string) (*GraphAdjacencyReport, error) {
 			Tags:         fm.Tags,
 		}
 
-		nodeMap[relPath] = summary
-
-		fileDir := filepath.Dir(path)
-		matches := graphLinkWithLabelRegex.FindAllStringSubmatch(content, -1)
-		for _, m := range matches {
-			if len(m) < 3 {
+		inFence := false
+		for _, line := range strings.Split(body, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+				inFence = !inFence
 				continue
 			}
-			label := strings.TrimSpace(m[1])
-			rawTarget := m[2]
-			resolved := filepath.Clean(filepath.Join(fileDir, rawTarget))
-			targetRel, err := filepath.Rel(cleanDir, resolved)
-			if err != nil {
-				targetRel = resolved
+			if inFence {
+				continue
 			}
-
-			report.Edges = append(report.Edges, GraphEdge{
-				Source:   relPath,
-				Target:   targetRel,
-				Relation: label,
-			})
+			for _, m := range graphLinkWithLabelRegex.FindAllStringSubmatch(line, -1) {
+				if len(m) < 3 {
+					continue
+				}
+				label := strings.TrimSpace(m[1])
+				rawTarget := strings.TrimSpace(m[2])
+				resolvedAbs, _, _, ok := domain.ResolveBundleMarkdownLink(absDir, path, rawTarget)
+				if !ok {
+					continue
+				}
+				targetRel, errRel := filepath.Rel(absDir, resolvedAbs)
+				if errRel != nil {
+					targetRel = resolvedAbs
+				}
+				report.Edges = append(report.Edges, GraphEdge{
+					Source:   relPath,
+					Target:   filepath.ToSlash(targetRel),
+					Relation: label,
+				})
+			}
 		}
 
 		return nil
