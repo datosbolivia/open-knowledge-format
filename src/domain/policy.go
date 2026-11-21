@@ -422,7 +422,7 @@ func ToODRLJSONLD(gp GranularPolicy, targetURI string) ([]byte, error) {
 			"http://www.w3.org/ns/odrl.jsonld",
 			map[string]string{
 				"dpv": "https://w3id.org/dpv#",
-				"okf": "https://openknowledgeformat.org/ns/v0.3#",
+				"okf": "urn:okf:ns:v0.3#",
 			},
 		},
 		"@type": "Set",
@@ -512,6 +512,8 @@ func normalizeODRLToken(s string) string {
 		"http://www.w3.org/ns/odrl/2/",
 		"https://www.w3.org/ns/odrl/2/",
 		"https://w3id.org/dpv#",
+		"urn:okf:ns:v0.3#",
+		"https://raw.githubusercontent.com/open-knowledge-format/open-knowledge-format/main/ns/v0.3.jsonld#",
 		"https://openknowledgeformat.org/ns/v0.3#",
 		"odrl:", "dpv:", "okf:",
 	} {

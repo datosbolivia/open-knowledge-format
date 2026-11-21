@@ -4,14 +4,18 @@ import (
 	"strings"
 )
 
-// OKFImplicitContextURI is the normative W3C JSON-LD @context identifier for OKF/ODKF v0.3 (§14.2, §16.4).
-const OKFImplicitContextURI = "https://openknowledgeformat.org/ns/v0.3.jsonld"
+// OKFImplicitContextURI is the sovereign, offline-safe W3C JSON-LD @context URN for OKF/ODKF v0.3 (§14.2, §16.4).
+// Nodes also serve the dereferenceable JSON-LD document locally at /.well-known/okf-context.jsonld.
+const OKFImplicitContextURI = "urn:okf:ns:v0.3"
+
+// OKFLocalContextPath is the node-local HTTP path serving the dereferenceable JSON-LD 1.1 @context document.
+const OKFLocalContextPath = "/.well-known/okf-context.jsonld"
 
 // W3CStandardNamespaces enumerates the canonical W3C and allied vocabularies in the OKF v0.3 @context.
 func W3CStandardNamespaces() map[string]string {
 	return map[string]string{
-		"@vocab":  "https://openknowledgeformat.org/ns/v0.3#",
-		"okf":     "https://openknowledgeformat.org/ns/v0.3#",
+		"@vocab":  "urn:okf:ns:v0.3#",
+		"okf":     "urn:okf:ns:v0.3#",
 		"dcat":    "http://www.w3.org/ns/dcat#",
 		"dcterms": "http://purl.org/dc/terms/",
 		"dct":     "http://purl.org/dc/terms/",

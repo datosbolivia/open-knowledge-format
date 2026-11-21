@@ -8,7 +8,7 @@ Importable inbound adapter package providing the unified HTTP REST API, SSRF-gua
 
 - **Server Construction (`[server.go:ServerConfig]`, `[server.go:Dependencies]`, `[server.go:NewMux]`, `[server.go:StartServer]`)**:
   - `GET /health`: Service health and version (`0.3.0`).
-  - `GET /.well-known/okf.json`, `GET /.well-known/datamesh.json`: Sovereign node discovery metadata advertising canonical `@context` (`https://openknowledgeformat.org/ns/v0.3.jsonld`) and capabilities (`search`, `sql_query`, `knowledge_graph`, `w3c_translation`, `tool_contracts`, `mcp`, `proxy`).
+  - `GET /.well-known/okf.json`, `GET /.well-known/datamesh.json`: Sovereign node discovery metadata advertising canonical `@context` (`/.well-known/okf-context.jsonld (URN: urn:okf:ns:v0.3)`) and capabilities (`search`, `sql_query`, `knowledge_graph`, `w3c_translation`, `tool_contracts`, `mcp`, `proxy`).
   - `GET /proxy?url=<target_url>`: Optional CORS proxy gated by `EnableProxy` and `[security.go:ValidateOutboundURL]`.
   - `GET /api/catalog?url=<optional_url>`: Federated or targeted catalog discovery.
   - `GET|POST /api/sql`: Policy-gated SQL subset execution returning HTTP `403 Forbidden` when `errors.Is(err, domain.ErrPolicyViolation)`.

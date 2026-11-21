@@ -1,0 +1,391 @@
+package domain
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// AccessLayer represents the progressive OKF/ODKF RFC-0002 access tier (L0-L3).
+type AccessLayer string
+
+const (
+	LayerL0OpenStatic    AccessLayer = "L0"
+	LayerL1Attested      AccessLayer = "L1"
+	LayerL2GovernedSQL   AccessLayer = "L2"
+	LayerL3CleanRoomG2G  AccessLayer = "L3"
+)
+
+// LoA represents the Identity Level of Assurance (LoA-0 through LoA-3).
+type LoA string
+
+const (
+	LoA0Anonymous    LoA = "LoA-0"
+	LoA1Attributed   LoA = "LoA-1"
+	LoA2Institutional LoA = "LoA-2"
+	LoA3QualifiedQES LoA = "LoA-3"
+)
+
+// QueryModality distinguishes how a consumer accesses a dataset.
+type QueryModality string
+
+const (
+	ModalityStaticRead          QueryModality = "static-read"
+	ModalityAttestedComputation QueryModality = "attested-computation"
+	ModalityContractCLI         QueryModality = "okf-cli"
+	ModalityGovernedSQL         QueryModality = "governed-sql"
+	ModalityComputeToDataJob    QueryModality = "compute-to-data"
+)
+
+var (
+	// ErrPolicyConsentRequired maps to HTTP 428 Precondition Required (RFC-0002 §4.1).
+	ErrPolicyConsentRequired = errors.New("POLICY_CONSENT_REQUIRED")
+	// ErrL1RawSQLProhibited maps to HTTP 403 Forbidden (RFC-0002 §2.1 OE8-L1-NO-RAW-SQL).
+	ErrL1RawSQLProhibited = errors.New("L1_RAW_SQL_PROHIBITED")
+	// ErrInsufficientLoA maps to HTTP 403 Forbidden when subject LoA < required LoA.
+	ErrInsufficientLoA = errors.New("INSUFFICIENT_LOA")
+	// ErrCustodianACLDenied maps to HTTP 403 Forbidden when authentication succeeds but Custodian ACL denies access.
+	ErrCustodianACLDenied = errors.New("CUSTODIAN_ACL_DENIED")
+	// ErrRevocationDataStale maps to HTTP 503 Service Unavailable (RFC-0002 §5.2 fail-closed CRL/OCSP).
+	ErrRevocationDataStale = errors.New("ERR_REVOCATION_DATA_STALE")
+	// ErrContextIsolationRequired maps to HTTP 403 Forbidden when L3 data is requested without okf.context_isolation.
+	ErrContextIsolationRequired = errors.New("CONTEXT_ISOLATION_REQUIRED")
+)
+
+// ParseAccessLayer normalizes and validates an access layer string.
+func ParseAccessLayer(raw string) (AccessLayer, error) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "", "L0":
+		return LayerL0OpenStatic, nil
+	case "L1":
+		return LayerL1Attested, nil
+	case "L2":
+		return LayerL2GovernedSQL, nil
+	case "L3":
+		return LayerL3CleanRoomG2G, nil
+	default:
+		return "", fmt.Errorf("%w: unknown access_layer '%s'", ErrUnenforceablePolicyConstraint, raw)
+	}
+}
+
+func loaRank(l LoA) int {
+	switch strings.ToUpper(strings.TrimSpace(string(l))) {
+	case "LOA-0", "":
+		return 0
+	case "LOA-1":
+		return 1
+	case "LOA-2":
+		return 2
+	case "LOA-3":
+		return 3
+	default:
+		return -1
+	}
+}
+
+// RequiredLoAForLayer returns the minimum normative LoA for a given AccessLayer.
+func RequiredLoAForLayer(layer AccessLayer) LoA {
+	switch layer {
+	case LayerL0OpenStatic:
+		return LoA0Anonymous
+	case LayerL1Attested:
+		return LoA1Attributed
+	case LayerL2GovernedSQL:
+		return LoA2Institutional
+	case LayerL3CleanRoomG2G:
+		return LoA3QualifiedQES
+	default:
+		return LoA3QualifiedQES
+	}
+}
+
+// MeetsLoA checks whether subjectLoA satisfies requiredLoA.
+func MeetsLoA(subjectLoA, requiredLoA LoA) bool {
+	s := loaRank(subjectLoA)
+	r := loaRank(requiredLoA)
+	return s >= 0 && r >= 0 && s >= r
+}
+
+// LayerAccessRequest captures the orthogonal inputs for RFC-0002 §3.2 authorization.
+type LayerAccessRequest struct {
+	Layer                   AccessLayer
+	Modality                QueryModality
+	SubjectLoA              LoA
+	HasValidGrant           bool
+	RevocationCheckedOK     bool
+	RevocationStale         bool
+	CustodianACLAllowed     bool
+	AllowExternalLLMContext bool
+	HostContextIsolation    bool
+}
+
+// ValidateLayerAccess enforces RFC-0002 orthogonal authorization, L1 raw SQL prohibition,
+// fail-closed revocation, and L3 external LLM context isolation.
+func ValidateLayerAccess(req LayerAccessRequest) error {
+	if req.Layer == LayerL0OpenStatic {
+		return nil
+	}
+	// OE8-L1-NO-RAW-SQL: free-text SQL is prohibited on L1 resources.
+	if req.Layer == LayerL1Attested && req.Modality == ModalityGovernedSQL {
+		return fmt.Errorf("%w: free-text SQL is prohibited on L1 resources; invoke a sanctioned attested computation or okf-cli contract", ErrL1RawSQLProhibited)
+	}
+	if !req.HasValidGrant {
+		return fmt.Errorf("%w: signed PolicyGrant required for layer %s", ErrPolicyConsentRequired, req.Layer)
+	}
+	requiredLoA := RequiredLoAForLayer(req.Layer)
+	if !MeetsLoA(req.SubjectLoA, requiredLoA) {
+		return fmt.Errorf("%w: layer %s requires %s, got %s", ErrInsufficientLoA, req.Layer, requiredLoA, req.SubjectLoA)
+	}
+	if req.RevocationStale {
+		return fmt.Errorf("%w: CRL/OCSP revocation data is stale (fail-closed)", ErrRevocationDataStale)
+	}
+	if req.Layer == LayerL3CleanRoomG2G && !req.RevocationCheckedOK {
+		return fmt.Errorf("%w: L3 requires verified CRL/OCSP revocation status", ErrRevocationDataStale)
+	}
+	// Strict orthogonality: Authentication != Authorization
+	if !req.CustodianACLAllowed {
+		return fmt.Errorf("%w: authenticated subject is not authorized by Custodian ACL for layer %s", ErrCustodianACLDenied, req.Layer)
+	}
+	// L3 (and restricted L2) external LLM context isolation
+	if (req.Layer == LayerL3CleanRoomG2G || !req.AllowExternalLLMContext) && !req.HostContextIsolation && req.Layer == LayerL3CleanRoomG2G {
+		return fmt.Errorf("%w: L3 responses require host capability 'okf.context_isolation'", ErrContextIsolationRequired)
+	}
+	return nil
+}
+
+// PolicyConsentChallenge models the HTTP 428 Precondition Required payload (RFC-0002 §4.1).
+type PolicyConsentChallenge struct {
+	ErrorCode       string      `json:"error_code"`
+	ResourceURI     string      `json:"resource_uri"`
+	AccessLayer     AccessLayer `json:"access_layer"`
+	RequiredLoA     LoA         `json:"required_loa"`
+	PolicyJCSSHA256 string      `json:"policy_jcs_sha256"`
+	PolicySummary   string      `json:"policy_summary"`
+	Nonce           string      `json:"nonce"`
+	ExpiresAt       string      `json:"expires_at"`
+	GrantsEndpoint  string      `json:"grants_endpoint"`
+}
+
+// PolicyAdhesionPayload is the canonical JCS payload signed by the human/institutional credential in Step 1.
+type PolicyAdhesionPayload struct {
+	ResourceURI     string `json:"resource_uri"`
+	PolicyJCSSHA256 string `json:"policy_jcs_sha256"`
+	DPVPurpose      string `json:"dpv_purpose"`
+	Nonce           string `json:"nonce"`
+	EphemeralPubHex string `json:"ephemeral_pub_hex"`
+	IssuedAt        string `json:"iat"`
+	ExpiresAt       string `json:"exp"`
+}
+
+// PolicyGrant is the short-lived DPoP-bound grant issued by POST /okf/v1/grants (RFC-0002 §4.1).
+type PolicyGrant struct {
+	GrantID         string      `json:"grant_id"`
+	SubjectID       string      `json:"subject_id"`
+	AccessLayer     AccessLayer `json:"access_layer"`
+	LoA             LoA         `json:"loa"`
+	ResourceURI     string      `json:"resource_uri"`
+	PolicyJCSSHA256 string      `json:"policy_jcs_sha256"`
+	DPVPurpose      string      `json:"dpv_purpose"`
+	EphemeralPubHex string      `json:"ephemeral_pub_hex"`
+	CNFThumbprint   string      `json:"cnf_jkt"`
+	MaxQueries      int         `json:"max_queries"`
+	UsedQueries     int         `json:"used_queries"`
+	IssuedAt        time.Time   `json:"issued_at"`
+	ExpiresAt       time.Time   `json:"expires_at"`
+	Revoked         bool        `json:"revoked"`
+}
+
+// OKFReceipt is the node-signed bilateral receipt returned with every L1-L3 response (RFC-0002 §4.2).
+type OKFReceipt struct {
+	ReceiptID       string `json:"receipt_id"`
+	GrantID         string `json:"grant_id"`
+	PolicyJCSSHA256 string `json:"policy_jcs_sha256"`
+	RequestDigest   string `json:"request_digest"`
+	ResponseDigest  string `json:"response_digest"`
+	PrevReceiptHash string `json:"prev_receipt_hash"`
+	IssuedAt        string `json:"issued_at"`
+	NodePublicKey   string `json:"node_public_key"`
+	SignatureHex    string `json:"signature"`
+}
+
+// ComputePolicyJCSHash computes "sha256:<hex>" over RFC 8785 JCS canonicalization of a policy object.
+func ComputePolicyJCSHash(policy interface{}) (string, error) {
+	canonical, err := CanonicalizeJCS(policy)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(canonical)
+	return "sha256:" + hex.EncodeToString(sum[:]), nil
+}
+
+// ComputeRFC9530ContentDigest formats an RFC 9530 sha-256 Digest Field ("sha-256=:<base64>:").
+func ComputeRFC9530ContentDigest(body []byte) string {
+	sum := sha256.Sum256(body)
+	return "sha-256=:" + base64.StdEncoding.EncodeToString(sum[:]) + ":"
+}
+
+// VerifyRFC9530ContentDigest verifies an RFC 9530 Content-Digest header against raw body bytes.
+func VerifyRFC9530ContentDigest(header string, body []byte) bool {
+	expected := ComputeRFC9530ContentDigest(body)
+	return hmac.Equal([]byte(strings.TrimSpace(header)), []byte(expected))
+}
+
+func receiptSigningPayload(r OKFReceipt) ([]byte, error) {
+	unsigned := map[string]interface{}{
+		"receipt_id":        r.ReceiptID,
+		"grant_id":          r.GrantID,
+		"policy_jcs_sha256": r.PolicyJCSSHA256,
+		"request_digest":    r.RequestDigest,
+		"response_digest":   r.ResponseDigest,
+		"prev_receipt_hash": r.PrevReceiptHash,
+		"issued_at":         r.IssuedAt,
+		"node_public_key":   r.NodePublicKey,
+	}
+	canonical, err := CanonicalizeJCS(unsigned)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(canonical)
+	return sum[:], nil
+}
+
+// SignOKFReceipt signs an OKFReceipt with the node's Ed25519 private key over SHA-256(JCS(unsigned)).
+func SignOKFReceipt(r OKFReceipt, priv ed25519.PrivateKey) (OKFReceipt, error) {
+	if len(priv) != ed25519.PrivateKeySize {
+		return OKFReceipt{}, errors.New("invalid ed25519 private key size")
+	}
+	pub := priv.Public().(ed25519.PublicKey)
+	r.NodePublicKey = hex.EncodeToString(pub)
+	if r.IssuedAt == "" {
+		r.IssuedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	digest, err := receiptSigningPayload(r)
+	if err != nil {
+		return OKFReceipt{}, err
+	}
+	sig := ed25519.Sign(priv, digest)
+	r.SignatureHex = hex.EncodeToString(sig)
+	return r, nil
+}
+
+// VerifyOKFReceipt verifies the Ed25519 signature of an OKFReceipt.
+func VerifyOKFReceipt(r OKFReceipt) bool {
+	pubBytes, err := hex.DecodeString(strings.TrimSpace(r.NodePublicKey))
+	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+		return false
+	}
+	sigBytes, err := hex.DecodeString(strings.TrimSpace(r.SignatureHex))
+	if err != nil || len(sigBytes) != ed25519.SignatureSize {
+		return false
+	}
+	digest, err := receiptSigningPayload(r)
+	if err != nil {
+		return false
+	}
+	return ed25519.Verify(ed25519.PublicKey(pubBytes), digest, sigBytes)
+}
+
+// ComputeActorPseudonym derives a non-PII operational log pseudonym HMAC-SHA256(K_epoch, subject_id).
+func ComputeActorPseudonym(epochKey []byte, subjectID string) string {
+	mac := hmac.New(sha256.New, epochKey)
+	mac.Write([]byte(strings.TrimSpace(subjectID)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// AuditEscrowEnvelope holds an X25519 + AES-256-GCM write-only encrypted audit evidence record (RFC-0002 §5.1).
+type AuditEscrowEnvelope struct {
+	Algorithm       string `json:"alg"` // "X25519-HMAC-SHA256-AES256GCM"
+	EphemeralPubHex string `json:"epk"`
+	NonceHex        string `json:"nonce"`
+	CiphertextHex   string `json:"ciphertext"`
+}
+
+func deriveEscrowKey(sharedSecret, ephPub, recipientPub []byte) []byte {
+	mac := hmac.New(sha256.New, []byte("okf-audit-escrow-v1"))
+	mac.Write(sharedSecret)
+	mac.Write(ephPub)
+	mac.Write(recipientPub)
+	return mac.Sum(nil) // 32 bytes for AES-256
+}
+
+// SealAuditEscrow encrypts sensitive identity/certificate evidence under an oversight X25519 public key.
+func SealAuditEscrow(plaintext []byte, oversightPub *ecdh.PublicKey) (*AuditEscrowEnvelope, error) {
+	if oversightPub == nil || oversightPub.Curve() != ecdh.X25519() {
+		return nil, errors.New("oversight public key must be X25519")
+	}
+	ephPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	shared, err := ephPriv.ECDH(oversightPub)
+	if err != nil {
+		return nil, err
+	}
+	aesKey := deriveEscrowKey(shared, ephPriv.PublicKey().Bytes(), oversightPub.Bytes())
+	block, err := aes.NewCipher(aesKey)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	ct := gcm.Seal(nil, nonce, plaintext, []byte("okf-audit-escrow-v1"))
+	return &AuditEscrowEnvelope{
+		Algorithm:       "X25519-HMAC-SHA256-AES256GCM",
+		EphemeralPubHex: hex.EncodeToString(ephPriv.PublicKey().Bytes()),
+		NonceHex:        hex.EncodeToString(nonce),
+		CiphertextHex:   hex.EncodeToString(ct),
+	}, nil
+}
+
+// OpenAuditEscrow decrypts an AuditEscrowEnvelope using the oversight X25519 private key.
+func OpenAuditEscrow(env *AuditEscrowEnvelope, oversightPriv *ecdh.PrivateKey) ([]byte, error) {
+	if env == nil || oversightPriv == nil || oversightPriv.Curve() != ecdh.X25519() {
+		return nil, errors.New("invalid escrow envelope or oversight private key")
+	}
+	ephPubBytes, err := hex.DecodeString(env.EphemeralPubHex)
+	if err != nil {
+		return nil, err
+	}
+	ephPub, err := ecdh.X25519().NewPublicKey(ephPubBytes)
+	if err != nil {
+		return nil, err
+	}
+	shared, err := oversightPriv.ECDH(ephPub)
+	if err != nil {
+		return nil, err
+	}
+	aesKey := deriveEscrowKey(shared, ephPub.Bytes(), oversightPriv.PublicKey().Bytes())
+	block, err := aes.NewCipher(aesKey)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce, err := hex.DecodeString(env.NonceHex)
+	if err != nil {
+		return nil, err
+	}
+	ct, err := hex.DecodeString(env.CiphertextHex)
+	if err != nil {
+		return nil, err
+	}
+	return gcm.Open(nil, nonce, ct, []byte("okf-audit-escrow-v1"))
+}

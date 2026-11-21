@@ -961,7 +961,7 @@ formats without duplicating data.
 
 ### 14.2 Frontmatter Specification for ODKF Concepts (W3C YAML-LD Profile)
 
-An ODKF concept document (`type: dataset`, `service`, `indicator`, `catalog`, `playbook`, or explicit W3C CURIEs such as `dcat:Dataset`, `dcat:DataService`, `skos:Concept`) is a **YAML-LD document** governed by the implicit OKF v0.3 JSON-LD `@context` (`https://openknowledgeformat.org/ns/v0.3.jsonld`, §16.4). Readable short keys map 1:1 to W3C IRIs (`dcterms`, `dcat`, `prov`, `skos`, `odrl`, `dpv`, `dqv`, `qudt`), and parsers MUST accept both short keys and explicit W3C CURIEs (`dcterms:title`, `prov:wasDerivedFrom`, `odrl:hasPolicy`). Legacy v0.2 duplicate keys (`lineage.sources`, `freshness.expires`, `semantic_fields[].concept_ref`) remain accepted as deprecated read-time aliases for `sources`, `stale_after`, and `semantic_fields[].concept_id`.
+An ODKF concept document (`type: dataset`, `service`, `indicator`, `catalog`, `playbook`, or explicit W3C CURIEs such as `dcat:Dataset`, `dcat:DataService`, `skos:Concept`) is a **YAML-LD document** governed by the implicit OKF v0.3 JSON-LD `@context` (`urn:okf:ns:v0.3`, §16.4). Readable short keys map 1:1 to W3C IRIs (`dcterms`, `dcat`, `prov`, `skos`, `odrl`, `dpv`, `dqv`, `qudt`), and parsers MUST accept both short keys and explicit W3C CURIEs (`dcterms:title`, `prov:wasDerivedFrom`, `odrl:hasPolicy`). Legacy v0.2 duplicate keys (`lineage.sources`, `freshness.expires`, `semantic_fields[].concept_ref`) remain accepted as deprecated read-time aliases for `sources`, `stale_after`, and `semantic_fields[].concept_id`.
 
 ```yaml
 ---
@@ -1353,7 +1353,7 @@ The Open Knowledge Format functions as a meta-index bridging disparate internati
 
 ### 16.4 Implicit W3C YAML-LD `@context`, Bijective `_extras` Translation & Open Extensibility
 
-1. **Implicit W3C JSON-LD / YAML-LD `@context` (`https://openknowledgeformat.org/ns/v0.3.jsonld`):**
+1. **Implicit W3C JSON-LD / YAML-LD `@context` (`urn:okf:ns:v0.3`):**
    - Every OKF/ODKF frontmatter maps 1:1 to official **W3C Recommendations** without requiring boilerplate `@context` headers in Markdown files:
      - `type` $\leftrightarrow$ `@type` (`dcat:Dataset`, `dcat:DataService`, `dcat:Catalog`, `skos:Concept`)
      - `resource` / `id` $\leftrightarrow$ `@id`

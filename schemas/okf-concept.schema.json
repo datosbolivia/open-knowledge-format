@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://openknowledgeformat.org/v0.2/concept.schema.json",
+  "$id": "urn:okf:schema:concept:v0.3",
   "title": "OKF v0.2 Concept Frontmatter Schema",
   "description": "JSON Schema for validating Open Knowledge Format (OKF) concept frontmatter",
   "type": "object",

@@ -208,6 +208,7 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 	}
 
 	mux := http.NewServeMux()
+	grants := newGrantRegistry()
 
 	// 1. Health check
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -216,12 +217,12 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"status":  "ok",
 			"service": "okf-server",
-			"version": "0.3.0",
+			"version": "0.4.0",
 			"time":    time.Now().UTC().Format(time.RFC3339),
 		})
 	})
 
-	// 1b. Standardized Well-Known Discovery (/.well-known/datamesh.json & /.well-known/okf.json)
+	// 1b. Standardized Well-Known Discovery (/.well-known/datamesh.json & /.well-known/okf.json) — RFC-0002 v0.4
 	wellKnownHandler := func(w http.ResponseWriter, r *http.Request) {
 		setCorsHeadersIfEnabled(w, cfg.EnableCors)
 		w.Header().Set("Content-Type", "application/json")
@@ -230,19 +231,46 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			origin = fmt.Sprintf("http://%s", r.Host)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"schema_version": "0.3.0",
-			"@context":       domain.OKFImplicitContextURI,
+			"schema_version": "0.4.0",
+			"protocol":       "OKF/ODKF v0.4",
+			"rfc_support":    []string{"RFC-0002"},
+			"@context":       domain.OKFLocalContextPath,
+			"context_urn":    domain.OKFImplicitContextURI,
+			"layers":         []string{"L0", "L1", "L2"},
+			"modalities": map[string]interface{}{
+				"L0": []string{"static-http-range", "llms-txt", "dcat-jsonld"},
+				"L1": []string{"attested-computation", "openapi-3.1", "okf-cli", "mcp-streamable-http"},
+				"L2": []string{"governed-sql-post", "ast-allowlist"},
+			},
 			"catalog": map[string]interface{}{
 				"name":         "okf_sovereign_node",
 				"title":        "OKF / DataMesh Sovereign Node",
 				"type":         "okf",
 				"catalog_url":  origin + "/api/catalog",
-				"api_endpoint": origin + "/api/sql",
+				"api_endpoint": origin + "/api/query",
 				"description":  "W3C-native Open Knowledge Format HTTP, SQL, Translation & MCP Node",
 			},
 			"auth": map[string]interface{}{
-				"type":     "none",
-				"required": false,
+				"type":            "none",
+				"required":        false,
+				"grants_endpoint": "/okf/v1/grants",
+				"receipt_header":  "OKF-Receipt",
+				"L0":              map[string]interface{}{"type": "none", "required_loa": "LoA-0"},
+				"L1":              map[string]interface{}{"type": "signed-conformant-request", "required_loa": "LoA-1", "schemes": []string{"github-id", "orcid", "ed25519"}},
+				"L2":              map[string]interface{}{"type": "signed-conformant-request", "required_loa": "LoA-2", "schemes": []string{"did:web", "mtls-rfc8705", "x509-qes"}},
+			},
+			"endpoints": map[string]interface{}{
+				"catalog": "/api/catalog",
+				"query":   "/api/query",
+				"sql":     "/api/sql",
+				"grants":  "/okf/v1/grants",
+				"mcp":     "/mcp",
+			},
+			"mcp": map[string]interface{}{
+				"transport":                       "streamable-http",
+				"protocol_version":                "2025-03-26",
+				"supports_elicitation":            true,
+				"context_isolation_required_layers": []string{"L3"},
 			},
 			"capabilities": map[string]interface{}{
 				"search":          true,
@@ -250,6 +278,8 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 				"knowledge_graph": true,
 				"w3c_translation": true,
 				"tool_contracts":  true,
+				"layered_access":  true,
+				"signed_grants":   true,
 				"mcp":             cfg.EnableMcp,
 				"proxy":           cfg.EnableProxy,
 			},
@@ -257,6 +287,80 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 	}
 	mux.HandleFunc("/.well-known/datamesh.json", wellKnownHandler)
 	mux.HandleFunc("/.well-known/okf.json", wellKnownHandler)
+	mux.HandleFunc(domain.OKFLocalContextPath, func(w http.ResponseWriter, r *http.Request) {
+		setCorsHeadersIfEnabled(w, cfg.EnableCors)
+		w.Header().Set("Content-Type", "application/ld+json")
+		ctxMap := make(map[string]interface{})
+		ctxMap["@version"] = 1.1
+		for k, v := range domain.W3CStandardNamespaces() {
+			ctxMap[k] = v
+		}
+		ctxMap["type"] = "@type"
+		ctxMap["resource"] = "@id"
+		ctxMap["id"] = "@id"
+		ctxMap["title"] = "dcterms:title"
+		ctxMap["description"] = "dcterms:description"
+		ctxMap["license"] = "dcterms:license"
+		ctxMap["tags"] = "dcat:keyword"
+		ctxMap["contracts"] = "dcat:conformsTo"
+		ctxMap["sources"] = "prov:wasDerivedFrom"
+		ctxMap["generated"] = "prov:qualifiedGeneration"
+		ctxMap["verified"] = "prov:wasAttributedTo"
+		ctxMap["policy"] = "odrl:hasPolicy"
+		ctxMap["policies"] = "odrl:hasPolicy"
+		ctxMap["quality"] = "dqv:hasQualityMeasurement"
+		ctxMap["stale_after"] = "okf:staleAfter"
+		ctxMap["access_layer"] = "okf:accessLayer"
+		ctxMap["exact_match"] = "skos:exactMatch"
+		ctxMap["close_match"] = "skos:closeMatch"
+		ctxMap["broader"] = "skos:broader"
+		ctxMap["spatial"] = "dcterms:spatial"
+		ctxMap["temporal"] = "dcterms:temporal"
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"@context": ctxMap})
+	})
+
+	// 1c. RFC-0002 Step 1: Signed Policy Adhesion & Ephemeral Grant Issuance (POST /okf/v1/grants)
+	mux.HandleFunc("/okf/v1/grants", func(w http.ResponseWriter, r *http.Request) {
+		setCorsHeadersIfEnabled(w, cfg.EnableCors)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST, OPTIONS")
+			writeJSONError(w, http.StatusMethodNotAllowed, "POST required for /okf/v1/grants")
+			return
+		}
+		var req struct {
+			SubjectID     string                       `json:"subject_id"`
+			SubjectPubKey string                       `json:"subject_public_key"`
+			LoA           domain.LoA                   `json:"loa"`
+			AccessLayer   domain.AccessLayer           `json:"access_layer"`
+			Adhesion      domain.PolicyAdhesionPayload `json:"adhesion"`
+			SignatureHex  string                       `json:"signature"`
+			MaxQueries    int                          `json:"max_queries"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "Invalid JSON body")
+			return
+		}
+		grant, err := grants.issueGrant(req)
+		if err != nil {
+			if errors.Is(err, domain.ErrUnenforceablePolicyConstraint) {
+				writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
+				return
+			}
+			if errors.Is(err, domain.ErrInsufficientLoA) {
+				writeJSONError(w, http.StatusForbidden, err.Error())
+				return
+			}
+			writeJSONError(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(grant)
+	})
 
 	// 2. CORS Proxy Endpoint (/proxy?url=...)
 	mux.HandleFunc("/proxy", func(w http.ResponseWriter, r *http.Request) {
@@ -287,7 +391,7 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			return
 		}
 
-		req.Header.Set("User-Agent", "OKF-Sovereign-Proxy/0.3.1 (+https://openknowledgeformat.org)")
+		req.Header.Set("User-Agent", "OKF-Sovereign-Proxy/0.4.0 (+https://github.com/open-knowledge-format/open-knowledge-format)")
 		client := NewSafeHTTPClient(30 * time.Second)
 		resp, err := client.Do(req)
 		if err != nil {
@@ -364,11 +468,19 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 				return
 			}
 
-			var reqBody struct {
-				Query string `json:"query"`
-				SQL   string `json:"sql"`
+			rawBody, readErr := io.ReadAll(r.Body)
+			if readErr != nil {
+				writeJSONError(w, http.StatusBadRequest, "Failed to read request body")
+				return
 			}
-			if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
+			var reqBody struct {
+				Query       string `json:"query"`
+				SQL         string `json:"sql"`
+				AccessLayer string `json:"access_layer"`
+				GrantID     string `json:"grant_id"`
+				ResourceURI string `json:"resource_uri"`
+			}
+			if err := json.Unmarshal(rawBody, &reqBody); err != nil {
 				writeJSONError(w, http.StatusBadRequest, "Invalid JSON body")
 				return
 			}
@@ -379,6 +491,43 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			if q == "" {
 				writeJSONError(w, http.StatusBadRequest, "Missing SQL query")
 				return
+			}
+
+			// RFC-0002 Layered Access enforcement
+			layer, lErr := domain.ParseAccessLayer(reqBody.AccessLayer)
+			if lErr != nil {
+				writeJSONError(w, http.StatusUnprocessableEntity, lErr.Error())
+				return
+			}
+			if layer == domain.LayerL1Attested {
+				// OE8-L1-NO-RAW-SQL: free-text SQL is prohibited on L1
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"error_code": "L1_RAW_SQL_PROHIBITED",
+					"error":      "Free-text SQL is prohibited on L1 resources; invoke a sanctioned attested computation or okf-cli contract.",
+				})
+				return
+			}
+			var activeGrant *domain.PolicyGrant
+			if layer == domain.LayerL2GovernedSQL || layer == domain.LayerL3CleanRoomG2G {
+				grantID := strings.TrimSpace(reqBody.GrantID)
+				if grantID == "" {
+					grantID = strings.TrimSpace(r.Header.Get("X-OKF-Grant-ID"))
+				}
+				gObj, gErr := grants.consumeGrant(grantID, layer)
+				if gErr != nil {
+					if errors.Is(gErr, domain.ErrInsufficientLoA) {
+						writeJSONError(w, http.StatusForbidden, gErr.Error())
+						return
+					}
+					writePolicyConsentChallenge(w, reqBody.ResourceURI, layer, "")
+					return
+				}
+				activeGrant = gObj
+				if layer == domain.LayerL3CleanRoomG2G {
+					w.Header().Set("X-OKF-LLM-Context", "local-only")
+				}
 			}
 
 			res, err := deps.QueryUC.ExecuteSQL(r.Context(), q)
@@ -394,8 +543,14 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 				writeJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
+			respBytes, _ := json.Marshal(res)
+			if activeGrant != nil {
+				if rcptHeader, rErr := grants.signReceiptHeader(activeGrant, rawBody, respBytes); rErr == nil {
+					w.Header().Set("OKF-Receipt", rcptHeader)
+				}
+			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(res)
+			_, _ = w.Write(respBytes)
 		}
 	}
 	mux.HandleFunc("/api/query", queryHandler(false))
