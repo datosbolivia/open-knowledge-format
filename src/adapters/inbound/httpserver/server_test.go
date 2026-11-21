@@ -61,6 +61,37 @@ func TestAPISQL_ZeroMicrodataReturns403ForbiddenJSON(t *testing.T) {
 	if !strings.Contains(payload["error"], "policy") {
 		t.Errorf("expected policy violation message, got %q", payload["error"])
 	}
+
+	// GET /api/sql must be rejected with 405 Method Not Allowed + Deprecation header
+	getReq := httptest.NewRequest(http.MethodGet, "/api/sql?q=SELECT%201", nil)
+	getRec := httptest.NewRecorder()
+	mux.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for GET /api/sql, got %d", getRec.Code)
+	}
+	if getRec.Header().Get("Deprecation") != "true" {
+		t.Errorf("expected Deprecation: true header on /api/sql")
+	}
+
+	// POST /api/query with unenforceable policy must return 422 Unprocessable Entity
+	qUCUnenf := usecases.NewQueryDataProductUseCase(
+		engine.NewInMemTabularQueryEngine(),
+		nil,
+		stubTriadResolver{policy: "unsupported_profile_xyz"},
+	)
+	mux422 := NewMux(ServerConfig{}, Dependencies{QueryUC: qUCUnenf})
+	req422 := httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewBufferString(`{"query":"SELECT COUNT(*) FROM 'ine:censo:personas'"}`))
+	rec422 := httptest.NewRecorder()
+	mux422.ServeHTTP(rec422, req422)
+	if rec422.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected HTTP 422 for unenforceable policy constraint, got %d (%s)", rec422.Code, rec422.Body.String())
+	}
+
+	// SafeDialer must reject loopback IP at dial time
+	safeClient := NewSafeHTTPClient(0)
+	if _, err := safeClient.Get("http://127.0.0.1:1/test"); err == nil || !strings.Contains(err.Error(), "OE6-SAFE-DIAL") {
+		t.Errorf("expected OE6-SAFE-DIAL error for loopback target, got %v", err)
+	}
 }
 
 func TestProxy_DisabledAndSSRFBlocked(t *testing.T) {

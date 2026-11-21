@@ -287,8 +287,8 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			return
 		}
 
-		req.Header.Set("User-Agent", "OKF-Sovereign-Proxy/0.3.0 (+https://openknowledgeformat.org)")
-		client := &http.Client{Timeout: 30 * time.Second}
+		req.Header.Set("User-Agent", "OKF-Sovereign-Proxy/0.3.1 (+https://openknowledgeformat.org)")
+		client := NewSafeHTTPClient(30 * time.Second)
 		resp, err := client.Do(req)
 		if err != nil {
 			writeJSONError(w, http.StatusBadGateway, "Proxy request failed: "+err.Error())
@@ -342,47 +342,64 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 		_ = json.NewEncoder(w).Encode(cat)
 	})
 
-	// 4. REST API: /api/sql
-	mux.HandleFunc("/api/sql", func(w http.ResponseWriter, r *http.Request) {
-		setCorsHeadersIfEnabled(w, cfg.EnableCors)
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusOK)
-			return
-		}
-		if deps.QueryUC == nil {
-			writeJSONError(w, http.StatusServiceUnavailable, "Query service is not configured")
-			return
-		}
+	// 4. REST API: POST /api/query (canonical) & POST /api/sql (deprecated alias; GET rejected)
+	queryHandler := func(isLegacySQL bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			setCorsHeadersIfEnabled(w, cfg.EnableCors)
+			if isLegacySQL {
+				w.Header().Set("Deprecation", "true")
+				w.Header().Set("Link", `</api/query>; rel="successor-version"`)
+			}
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", "POST, OPTIONS")
+				writeJSONError(w, http.StatusMethodNotAllowed, "GET SQL queries are disabled for security; use POST /api/query with a JSON body")
+				return
+			}
+			if deps.QueryUC == nil {
+				writeJSONError(w, http.StatusServiceUnavailable, "Query service is not configured")
+				return
+			}
 
-		var reqBody struct {
-			Query string `json:"query"`
-		}
-		if r.Method == http.MethodPost {
+			var reqBody struct {
+				Query string `json:"query"`
+				SQL   string `json:"sql"`
+			}
 			if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
 				writeJSONError(w, http.StatusBadRequest, "Invalid JSON body")
 				return
 			}
-		} else {
-			reqBody.Query = r.URL.Query().Get("q")
-		}
-
-		if strings.TrimSpace(reqBody.Query) == "" {
-			writeJSONError(w, http.StatusBadRequest, "Missing SQL query")
-			return
-		}
-
-		res, err := deps.QueryUC.ExecuteSQL(r.Context(), reqBody.Query)
-		if err != nil {
-			if errors.Is(err, domain.ErrPolicyViolation) {
-				writeJSONError(w, http.StatusForbidden, err.Error())
+			q := strings.TrimSpace(reqBody.Query)
+			if q == "" {
+				q = strings.TrimSpace(reqBody.SQL)
+			}
+			if q == "" {
+				writeJSONError(w, http.StatusBadRequest, "Missing SQL query")
 				return
 			}
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
+
+			res, err := deps.QueryUC.ExecuteSQL(r.Context(), q)
+			if err != nil {
+				if errors.Is(err, domain.ErrUnenforceablePolicyConstraint) {
+					writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
+					return
+				}
+				if errors.Is(err, domain.ErrPolicyViolation) {
+					writeJSONError(w, http.StatusForbidden, err.Error())
+					return
+				}
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(res)
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(res)
-	})
+	}
+	mux.HandleFunc("/api/query", queryHandler(false))
+	mux.HandleFunc("/api/sql", queryHandler(true))
 
 	// 5. Model Context Protocol (MCP) JSON-RPC 2.0 Endpoint (/mcp)
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
@@ -797,7 +814,7 @@ func handleMcpRPC(
 			if _, err := ValidateOutboundURL(uri); err != nil {
 				return mcpToolTextResult(id, err.Error(), true)
 			}
-			client := &http.Client{Timeout: 30 * time.Second}
+			client := NewSafeHTTPClient(30 * time.Second)
 			resp, err := client.Get(uri)
 			if err != nil {
 				return mcpToolTextResult(id, err.Error(), true)

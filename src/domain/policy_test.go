@@ -176,3 +176,52 @@ func TestEvaluateQueryWithProfile_KAnonymityMinGroupSize(t *testing.T) {
 	}
 }
 
+func TestZeroMicrodata_BlocksWindowStringAggAndUngroupedRawProjections(t *testing.T) {
+	bypasses := []string{
+		"SELECT ci, COUNT(*) OVER () FROM censo",
+		"SELECT COUNT(*), STRING_AGG(ci, ',') FROM censo",
+		"SELECT dept, LIST(ci) FROM censo GROUP BY dept HAVING COUNT(*) >= 5",
+		"SELECT ci, COUNT(*) FROM censo",
+		"WITH cte AS (SELECT ci FROM censo) SELECT COUNT(*) FROM cte",
+		"SELECT COUNT(*) FROM (SELECT ci FROM censo) t",
+	}
+	for _, q := range bypasses {
+		dec := EvaluateQueryAccess("zero_microdata", UserIdentity{Role: "public"}, q)
+		if dec.Allowed {
+			t.Errorf("expected zero_microdata to reject bypass query %q, but it was allowed", q)
+		}
+	}
+
+	// Legitimate scalar aggregate without GROUP BY still passes
+	ok := EvaluateQueryAccess("zero_microdata", UserIdentity{Role: "public"}, "SELECT COUNT(*), SUM(votos) FROM censo")
+	if !ok.Allowed {
+		t.Errorf("expected legitimate ungrouped scalar aggregate to pass, got reason: %s", ok.Reason)
+	}
+}
+
+func TestPolicySpec_FailClosedOnUnenforceableConstraints(t *testing.T) {
+	// 1. Unknown profile shorthand fails closed
+	if _, err := ParseGranularPolicy("custom_enterprise_tier"); err == nil {
+		t.Fatal("expected error for unknown policy profile")
+	}
+	// 2. ODRL differential privacy without DP ledger fails closed
+	dpODRL := `{"@type":"Set","permission":{"action":"odrl:aggregate","constraint":{"leftOperand":"dpv:DifferentialPrivacy","operator":"odrl:lteq","rightOperand":0.5}}}`
+	if _, err := ParseODRLToGranularPolicy([]byte(dpODRL)); err == nil {
+		t.Fatal("expected ErrUnenforceablePolicyConstraint for differential privacy")
+	}
+	// 3. ODRL unknown leftOperand (dateTime) fails closed
+	dtODRL := `{"@type":"Set","permission":{"action":"odrl:read","constraint":{"leftOperand":"odrl:dateTime","operator":"odrl:lt","rightOperand":"2026-12-31"}}}`
+	if _, err := ParseODRLToGranularPolicy([]byte(dtODRL)); err == nil {
+		t.Fatal("expected ErrUnenforceablePolicyConstraint for unsupported leftOperand odrl:dateTime")
+	}
+	// 4. ODRL disjunctive 'or' constraint fails closed
+	orODRL := `{"@type":"Set","permission":{"action":"odrl:aggregate","constraint":{"or":[{"leftOperand":"dpv:KAnonymity","operator":"odrl:gteq","rightOperand":5}]}}}`
+	if _, err := ParseODRLToGranularPolicy([]byte(orODRL)); err == nil {
+		t.Fatal("expected ErrUnenforceablePolicyConstraint for disjunctive 'or' constraint")
+	}
+	// 5. Unsupported PolicySpec.Type fails closed
+	if _, err := CompileManifestPolicies(nil, []PolicySpec{{Type: "custom_engine"}}); err == nil {
+		t.Fatal("expected ErrUnenforceablePolicyConstraint for unsupported PolicySpec.Type")
+	}
+}
+

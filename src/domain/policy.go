@@ -56,10 +56,43 @@ type PolicyDecision struct {
 }
 
 var (
-	aggregateFuncRegex = regexp.MustCompile(`(?i)\b(COUNT|SUM|AVG|MIN|MAX|MEDIAN|STDDEV|VARIANCE|APPROX_COUNT_DISTINCT)\s*\(`)
-	groupByRegex       = regexp.MustCompile(`(?i)\bGROUP\s+BY\b`)
-	selectStarRegex    = regexp.MustCompile(`(?i)\bSELECT\s+(?:DISTINCT\s+)?\*`)
+	// ErrUnenforceablePolicyConstraint indicates a PolicySpec/ODRL/DPV constraint cannot be enforced locally (HTTP 422 fail-closed).
+	ErrUnenforceablePolicyConstraint = errors.New("unenforceable policy constraint")
+
+	aggregateFuncRegex    = regexp.MustCompile(`(?i)\b(COUNT|SUM|AVG|MIN|MAX|MEDIAN|STDDEV|VARIANCE|APPROX_COUNT_DISTINCT)\s*\(`)
+	groupByRegex          = regexp.MustCompile(`(?i)\bGROUP\s+BY\b`)
+	selectStarRegex       = regexp.MustCompile(`(?i)\bSELECT\s+(?:DISTINCT\s+)?\*`)
+	windowFuncRegex       = regexp.MustCompile(`(?i)\bOVER\s*\(`)
+	microdataLeakAggRegex = regexp.MustCompile(`(?i)\b(STRING_AGG|GROUP_CONCAT|ARRAY_AGG|LIST|LISTAGG|JSON_GROUP_ARRAY|JSON_AGG|FIRST|LAST|ANY_VALUE|ARG_MIN|ARG_MAX)\s*\(`)
+	subqueryOrCTERegex    = regexp.MustCompile(`(?i)(?:^\s*WITH\b|\(\s*SELECT\b|\bUNION\b)`)
+	selectFromSpanRegex   = regexp.MustCompile(`(?is)\bSELECT\s+(?:DISTINCT\s+)?(.*?)\bFROM\b`)
+	pureNumericLitRegex   = regexp.MustCompile(`^\s*[+-]?\d+(?:\.\d+)?(?:\s+AS\s+[a-zA-Z_][a-zA-Z0-9_]*)?\s*$`)
 )
+
+func splitTopLevelCommas(exprList string) []string {
+	var parts []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(exprList); i++ {
+		switch exprList[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				parts = append(parts, strings.TrimSpace(exprList[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	if tail := strings.TrimSpace(exprList[start:]); tail != "" {
+		parts = append(parts, tail)
+	}
+	return parts
+}
 
 // ClassifyQueryIntent inspects a SQL statement (after stripping comments and string literals)
 // to determine whether it requests aggregate statistics only vs raw row projections.
@@ -70,19 +103,35 @@ func ClassifyQueryIntent(sqlQuery string) (isAggregateOnly bool, selectsRawRows 
 		return false, true
 	}
 
-	hasSelectStar := selectStarRegex.MatchString(cleanSQL)
-	if hasSelectStar {
+	if selectStarRegex.MatchString(cleanSQL) ||
+		windowFuncRegex.MatchString(cleanSQL) ||
+		microdataLeakAggRegex.MatchString(cleanSQL) ||
+		subqueryOrCTERegex.MatchString(cleanSQL) {
 		return false, true
 	}
 
 	hasAggFunc := aggregateFuncRegex.MatchString(cleanSQL)
 	hasGroupBy := groupByRegex.MatchString(cleanSQL)
 
-	if hasAggFunc || hasGroupBy {
-		return true, false
+	if !hasAggFunc && !hasGroupBy {
+		return false, true
 	}
 
-	return false, true
+	// Without GROUP BY, every projected SELECT expression must be an allowed scalar aggregate (or pure literal).
+	if !hasGroupBy {
+		if m := selectFromSpanRegex.FindStringSubmatch(cleanSQL); len(m) >= 2 {
+			for _, proj := range splitTopLevelCommas(m[1]) {
+				if proj == "" {
+					continue
+				}
+				if !aggregateFuncRegex.MatchString(proj) && !pureNumericLitRegex.MatchString(proj) {
+					return false, true
+				}
+			}
+		}
+	}
+
+	return true, false
 }
 
 // PolicyRule defines a fine-grained access constraint on a dataset, its rows, or specific columns.
@@ -141,13 +190,18 @@ type EffectivePolicyProfile struct {
 func ParseGranularPolicy(policyStr string) (GranularPolicy, error) {
 	trimmed := strings.TrimSpace(policyStr)
 	if strings.HasPrefix(trimmed, "{") || strings.Contains(trimmed, "permission:") || strings.Contains(trimmed, "prohibition:") {
-		if odrlGP, err := ParseODRLToGranularPolicy([]byte(trimmed)); err == nil && (len(odrlGP.Rules) > 0 || odrlGP.Name != "") {
+		odrlGP, oErr := ParseODRLToGranularPolicy([]byte(trimmed))
+		if oErr == nil && (len(odrlGP.Rules) > 0 || odrlGP.Name != "") {
 			return odrlGP, nil
+		}
+		if errors.Is(oErr, ErrUnenforceablePolicyConstraint) {
+			return GranularPolicy{}, oErr
 		}
 		var gp GranularPolicy
 		if err := json.Unmarshal([]byte(trimmed), &gp); err == nil && (len(gp.Rules) > 0 || gp.Name != "") {
 			return gp, nil
 		}
+		return GranularPolicy{}, fmt.Errorf("%w: %w: invalid structured policy definition", ErrPolicyViolation, ErrUnenforceablePolicyConstraint)
 	}
 
 	norm := strings.ToLower(trimmed)
@@ -183,10 +237,7 @@ func ParseGranularPolicy(policyStr string) (GranularPolicy, error) {
 			Rules: []PolicyRule{},
 		}, nil
 	default:
-		return GranularPolicy{
-			Name:  norm,
-			Rules: []PolicyRule{},
-		}, nil
+		return GranularPolicy{}, fmt.Errorf("%w: %w: unknown policy profile '%s'", ErrPolicyViolation, ErrUnenforceablePolicyConstraint, trimmed)
 	}
 }
 
@@ -240,7 +291,9 @@ func ParseODRLToGranularPolicy(raw []byte) (GranularPolicy, error) {
 			}
 			actions := extractODRLActions(pr["action"])
 			targets := extractODRLStrings(pr["target"])
-			extractODRLConstraints(&rule, pr["constraint"])
+			if cErr := extractODRLConstraints(&rule, pr["constraint"]); cErr != nil {
+				return GranularPolicy{}, cErr
+			}
 
 			prohibitsRead := false
 			prohibitsAll := false
@@ -280,12 +333,17 @@ func ParseODRLToGranularPolicy(raw []byte) (GranularPolicy, error) {
 					rule.AggregateOnly = true
 				}
 			}
-			extractODRLConstraints(&rule, pm["constraint"])
+			if cErr := extractODRLConstraints(&rule, pm["constraint"]); cErr != nil {
+				return GranularPolicy{}, cErr
+			}
 			duties := append(asObjectSlice(pm["duty"]), asObjectSlice(pm["odrl:duty"])...)
 			for _, d := range duties {
 				for _, da := range extractODRLActions(d["action"]) {
-					if normalizeODRLToken(da) == "anonymize" || normalizeODRLToken(da) == "pseudonymise" {
+					nda := normalizeODRLToken(da)
+					if nda == "anonymize" || nda == "pseudonymise" {
 						rule.HashedColumns = appendUniqueStrings(rule.HashedColumns, extractODRLStrings(d["target"])...)
+					} else if nda != "" {
+						return GranularPolicy{}, fmt.Errorf("%w: %w: unsupported ODRL duty action '%s'", ErrPolicyViolation, ErrUnenforceablePolicyConstraint, da)
 					}
 				}
 			}
@@ -465,24 +523,37 @@ func normalizeODRLToken(s string) string {
 	return strings.ToLower(clean)
 }
 
-func extractODRLConstraints(rule *PolicyRule, raw interface{}) {
+func extractODRLConstraints(rule *PolicyRule, raw interface{}) error {
 	for _, c := range asObjectSlice(raw) {
 		if andList := c["and"]; andList != nil {
-			extractODRLConstraints(rule, andList)
+			if err := extractODRLConstraints(rule, andList); err != nil {
+				return err
+			}
 		}
-		if orList := c["or"]; orList != nil {
-			extractODRLConstraints(rule, orList)
+		if c["or"] != nil || c["xone"] != nil {
+			return fmt.Errorf("%w: %w: disjunctive ODRL logical constraints ('or'/'xone') are not enforceable locally", ErrPolicyViolation, ErrUnenforceablePolicyConstraint)
 		}
-		left := normalizeODRLToken(firstNonEmptyString(c["leftOperand"]))
+		opRaw := firstNonEmptyString(c["operator"])
+		op := normalizeODRLToken(opRaw)
+		switch op {
+		case "", "eq", "gteq", "gt", "isanyof", "ispartof", "isallof":
+		default:
+			return fmt.Errorf("%w: %w: unsupported ODRL constraint operator '%s'", ErrPolicyViolation, ErrUnenforceablePolicyConstraint, opRaw)
+		}
+
+		leftRaw := firstNonEmptyString(c["leftOperand"])
+		left := normalizeODRLToken(leftRaw)
 		right := c["rightOperand"]
 		switch left {
+		case "":
+			continue
 		case "kanonymity", "mingroupsize", "min_group_size", "count":
 			if n := parseIntValue(right); n > rule.MinGroupSize {
 				rule.MinGroupSize = n
 			}
 		case "differentialprivacy", "epsilon":
 			if f := parseFloatValue(right); f > 0 {
-				rule.Epsilon = f
+				return fmt.Errorf("%w: %w: differential privacy constraint ('%s'=%v) requires dedicated DP budget ledger engine", ErrPolicyViolation, ErrUnenforceablePolicyConstraint, leftRaw, f)
 			}
 		case "personaldata", "piicolumns", "pii_columns":
 			rule.PIIColumns = appendUniqueStrings(rule.PIIColumns, extractODRLStrings(right)...)
@@ -494,8 +565,11 @@ func extractODRLConstraints(rule *PolicyRule, raw interface{}) {
 			rule.RowFilters = appendUniqueStrings(rule.RowFilters, extractODRLStrings(right)...)
 		case "role", "trusttier", "trust_tier":
 			rule.AppliesTo = appendUniqueStrings(rule.AppliesTo, extractODRLStrings(right)...)
+		default:
+			return fmt.Errorf("%w: %w: unsupported ODRL/DPV leftOperand '%s'", ErrPolicyViolation, ErrUnenforceablePolicyConstraint, leftRaw)
 		}
 	}
+	return nil
 }
 
 func parseIntValue(v interface{}) int {
@@ -565,8 +639,10 @@ func CompileManifestPolicies(primary interface{}, specs []PolicySpec) (GranularP
 
 	for _, ps := range allSpecs {
 		pType := strings.ToLower(strings.TrimSpace(ps.Type))
-		if pType == "opa" || pType == "rego" || pType == "xacml" {
-			return GranularPolicy{}, fmt.Errorf("%w: external policy engine '%s' requires dedicated external evaluator", ErrPolicyViolation, ps.Type)
+		switch pType {
+		case "", "okf_builtin", "odrl", "dpv":
+		default:
+			return GranularPolicy{}, fmt.Errorf("%w: %w: external or unsupported policy engine '%s'", ErrPolicyViolation, ErrUnenforceablePolicyConstraint, ps.Type)
 		}
 		if strings.TrimSpace(ps.Profile) != "" {
 			gp, err := ParseGranularPolicy(ps.Profile)
@@ -581,19 +657,35 @@ func CompileManifestPolicies(primary interface{}, specs []PolicySpec) (GranularP
 			combined.Rules = append(combined.Rules, gp.Rules...)
 		}
 		if len(ps.Rules) > 0 {
+			for _, r := range ps.Rules {
+				if r.Epsilon > 0 {
+					return GranularPolicy{}, fmt.Errorf("%w: %w: rule '%s' declares differential privacy epsilon=%v without DP ledger engine", ErrPolicyViolation, ErrUnenforceablePolicyConstraint, r.ID, r.Epsilon)
+				}
+			}
 			combined.Rules = append(combined.Rules, ps.Rules...)
 		}
 		if len(ps.Inline) > 0 {
 			inlineBytes, err := json.Marshal(ps.Inline)
-			if err == nil {
-				if odrlGP, oErr := ParseODRLToGranularPolicy(inlineBytes); oErr == nil {
-					combined.Rules = append(combined.Rules, odrlGP.Rules...)
+			if err != nil {
+				return GranularPolicy{}, fmt.Errorf("%w: %w: failed serializing inline policy: %v", ErrPolicyViolation, ErrUnenforceablePolicyConstraint, err)
+			}
+			odrlGP, oErr := ParseODRLToGranularPolicy(inlineBytes)
+			if oErr != nil {
+				if errors.Is(oErr, ErrUnenforceablePolicyConstraint) {
+					return GranularPolicy{}, oErr
 				}
+				var gp GranularPolicy
+				if uErr := json.Unmarshal(inlineBytes, &gp); uErr != nil || (len(gp.Rules) == 0 && gp.Name == "") {
+					return GranularPolicy{}, fmt.Errorf("%w: %w: unenforceable inline policy payload: %v", ErrPolicyViolation, ErrUnenforceablePolicyConstraint, oErr)
+				}
+				combined.Rules = append(combined.Rules, gp.Rules...)
+			} else {
+				combined.Rules = append(combined.Rules, odrlGP.Rules...)
 			}
 		}
 		if (ps.Path != "" || ps.Ref != "") && len(ps.Inline) == 0 && len(ps.Rules) == 0 && ps.Profile == "" {
 			// External path/ref was not hydrated into Inline by the outbound adapter -> fail closed
-			return GranularPolicy{}, fmt.Errorf("%w: external policy '%s%s' could not be resolved", ErrPolicyViolation, ps.Path, ps.Ref)
+			return GranularPolicy{}, fmt.Errorf("%w: %w: external policy '%s%s' could not be resolved", ErrPolicyViolation, ErrUnenforceablePolicyConstraint, ps.Path, ps.Ref)
 		}
 	}
 
