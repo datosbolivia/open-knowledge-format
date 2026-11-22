@@ -61,12 +61,24 @@ Authorized(req) :=
     ∧ CustodianACL(subject, resource, access_layer, dpv_purpose) == ALLOW
 ```
 
-### 3.3 International PKI Profiles (`pki_profiles.yaml`)
+### 3.3 International PKI & National OIDC Profiles (`pki_profiles.yaml`)
 
-Trust anchors and certificate policy OIDs are externalized in `pki_profiles.yaml` (zero hardcoded CAs in Go Core):
-- **`bo-adsib-ley164`** (`firmadigital.bo`, ADSIB/ATT Bolivia): distinguishes `hardware_token` vs `software`, `public_official` (`cargo_publico`), `legal_entity` (`persona_juridica`), and `natural_person`.
+Trust anchors, certificate policy OIDs, and national OIDC / Digital Approval providers are externalized in `schemas/pki_profiles.yaml` (zero hardcoded CAs in Go Core):
+- **`bo-adsib-ley164`** (`firmadigital.bo`, AGETIC/ADSIB/ATT Bolivia, Ley N.º 164 & DS 5519): 3 active CRL v2 generations (`firmadigital_bo.crl`, `firmadigital_bo2.crl`, `firmadigital_bo3.crl`, updated every 15 min) + 3 OCSP responders (`/ocsp/`, `/ocsp2/`, `/ocsp3/`) + OIDs for `hardware_token`, `software`, `public_official`, `legal_entity`, and `natural_person`.
+- **`bo-ciudadania-digital`** (`developer.ciudadaniadigital.bo`, AGETIC Bolivia, Ley N.º 1080 — `LoA-2`): standard OIDC (`/.well-known/openid-configuration`, `openid profile`) plus **Aprobación de Documentos JSON** (chronological integrity registry), enabling legally binding Step-1 `PolicyAdhesionPayload` consent without requiring a hardware token.
 - **`eu-eidas-qes`**: EU LOTL / ETSI EN 319 411-2 QES profiles.
-- **`br-icp-brasil`**, **`ec-firmaec`**, **`uy-agesic`**, **`pe-reniec-dnie`**: Regional Latin American RFC 5280 trust profiles using the identical Go `crypto/x509` verifier.
+- **`br-icp-brasil`**, **`ec-firmaec`**, **`uy-agesic`**, **`pe-reniec-dnie`**: Regional Latin American RFC 5280 trust profiles using the identical Go `crypto/x509` verifier, plus `orcid-oidc` and `github-oidc` at `LoA-1`.
+
+### 3.4 Custodian-Governed Pluggable Auth (`auth_governance`)
+
+OKF/ODKF does **not** mandate a single authentication technology or external IdP/PKI across institutions. Every auth mechanism is **optative** and governed per node or dataset via `auth_governance`:
+- `allowed_methods`: explicit allowlist from `none`, `api_key`, `oauth2`, `oidc`, `ed25519`, `ssh_key`, `mtls`, `digital_signature_x509`, `document_approval`.
+- `allowed_providers`: optional allowlist of approved IdP/PKI profile IDs (e.g., `["bo-ciudadania-digital", "keycloak-institucional"]` or `["bo-adsib-ley164"]`).
+- `allowed_public_keys`: optional operator-pinned allowlist of trusted machine/user keys (`ssh-ed25519 ...`, `did:key:z6Mk...`, or 64-char hex Ed25519), enabling 100% self-sovereign zero-IdP machine-to-machine or analyst access.
+- `require_signature`: boolean controlling whether cryptographic request/adhesion signatures are mandatory or whether institutional OAuth 2.0 / OIDC bearer tokens suffice under internal governance.
+- `min_loa`: minimum `LoA` enforced by the custodian.
+
+Nodes advertise their active `auth_governance` rules in `/.well-known/okf.json` and in `428 POLICY_CONSENT_REQUIRED` (`allowed_auth_methods`, `allowed_providers`). Requests using a disallowed method, unapproved provider, or unlisted public key fail closed with `403 AUTH_METHOD_NOT_ALLOWED` / `AUTH_PROVIDER_NOT_ALLOWED` / `PUBLIC_KEY_NOT_ALLOWED`.
 
 ---
 

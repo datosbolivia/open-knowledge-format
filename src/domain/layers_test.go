@@ -4,6 +4,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"testing"
 )
@@ -164,5 +165,56 @@ func TestAuditEscrow_SealOpenAndPseudonym(t *testing.T) {
 	p3 := ComputeActorPseudonym([]byte("epoch-2026-12"), "urn:okf:github:123456")
 	if p1 != p2 || p1 == p3 || len(p1) != 64 {
 		t.Fatalf("unexpected pseudonym rotation behavior: p1=%s p3=%s", p1, p3)
+	}
+}
+
+func TestValidateAuthGovernance_CustodianConfigurableMethods(t *testing.T) {
+	// Institution A: internal governance allows OAuth2/OIDC (Keycloak or Ciudadania Digital) without X.509 signature
+	govOIDC := AuthGovernancePolicy{
+		AllowedMethods:   []AuthMethod{AuthMethodOIDC, AuthMethodOAuth2},
+		AllowedProviders: []string{"bo-ciudadania-digital", "keycloak"},
+		RequireSignature: false,
+		MinLoA:           LoA2Institutional,
+	}
+	if err := ValidateAuthGovernance(govOIDC, AuthMethodOIDC, "bo-ciudadania-digital", false, LoA2Institutional); err != nil {
+		t.Fatalf("expected OIDC via Ciudadania Digital to pass, got %v", err)
+	}
+	if err := ValidateAuthGovernance(govOIDC, AuthMethodAPIKey, "keycloak", false, LoA2Institutional); !errors.Is(err, ErrAuthMethodNotAllowed) {
+		t.Fatalf("expected ErrAuthMethodNotAllowed for api_key, got %v", err)
+	}
+	if err := ValidateAuthGovernance(govOIDC, AuthMethodOIDC, "github-oidc", false, LoA2Institutional); !errors.Is(err, ErrAuthProviderNotAllowed) {
+		t.Fatalf("expected ErrAuthProviderNotAllowed for unapproved provider, got %v", err)
+	}
+
+	// Institution B: strict governance requires digital_signature_x509 via firmadigital.bo
+	govStrict := AuthGovernancePolicy{
+		AllowedMethods:   []AuthMethod{AuthMethodX509Signature},
+		AllowedProviders: []string{"bo-adsib-ley164"},
+		RequireSignature: true,
+		MinLoA:           LoA3QualifiedQES,
+	}
+	if err := ValidateAuthGovernance(govStrict, AuthMethodX509Signature, "bo-adsib-ley164", false, LoA3QualifiedQES); !errors.Is(err, ErrSignatureRequired) {
+		t.Fatalf("expected ErrSignatureRequired when unsigned, got %v", err)
+	}
+	if err := ValidateAuthGovernance(govStrict, AuthMethodX509Signature, "bo-adsib-ley164", true, LoA3QualifiedQES); err != nil {
+		t.Fatalf("expected signed firmadigital.bo credential to pass, got %v", err)
+	}
+
+	// Institution C: self-sovereign machine SSH keys (zero external IdP/PKI required)
+	pub1, _, _ := ed25519.GenerateKey(rand.Reader)
+	pub2, _, _ := ed25519.GenerateKey(rand.Reader)
+	pub1Hex := hex.EncodeToString(pub1)
+	pub2Hex := hex.EncodeToString(pub2)
+	govSSH := AuthGovernancePolicy{
+		AllowedMethods:    []AuthMethod{AuthMethodSSHKey, AuthMethodEd25519},
+		AllowedPublicKeys: []string{pub1Hex},
+		RequireSignature:  true,
+		MinLoA:            LoA1Attributed,
+	}
+	if err := ValidateAuthGovernance(govSSH, AuthMethodSSHKey, "", true, LoA1Attributed, pub1Hex); err != nil {
+		t.Fatalf("expected operator-pinned machine SSH key to pass, got %v", err)
+	}
+	if err := ValidateAuthGovernance(govSSH, AuthMethodSSHKey, "", true, LoA1Attributed, pub2Hex); !errors.Is(err, ErrPublicKeyNotAllowed) {
+		t.Fatalf("expected ErrPublicKeyNotAllowed for unknown machine key, got %v", err)
 	}
 }

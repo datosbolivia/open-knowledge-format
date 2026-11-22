@@ -3,16 +3,27 @@
 version: "0.4.0"
 profiles:
   - id: bo-adsib-ley164
-    name: "Firma Digital Bolivia (ADSIB / ATT - Ley N.º 164)"
+    name: "Firma Digital Bolivia (AGETIC / ADSIB / ATT - Ley N.º 164, DS 5519)"
     country: BO
     loa: LoA-3
     require_crl: true
-    # Root CA PEM certificates (load from institutional trust bundle in production)
+    # Root CA PEM certificates (load from ECRB.cacert.pem / ECRB.cacert2026.pem in production)
     root_cas_pem: []
+    root_ca_urls:
+      - "https://firmadigital.bo/ECRB.cacert.pem"
+      - "https://firmadigital.bo/ECRB.cacert2026.pem"
+    issuer_cert_urls:
+      - "https://firmadigital.bo/firmadigital_bo.pem"
+      - "https://firmadigital.bo/firmadigital_bo2.pem"
+      - "https://firmadigital.bo/firmadigital_bo3.pem"
     crl_urls:
       - "https://firmadigital.bo/firmadigital_bo.crl"
       - "https://firmadigital.bo/firmadigital_bo2.crl"
       - "https://firmadigital.bo/firmadigital_bo3.crl"
+    ocsp_urls:
+      - "http://firmadigital.bo/ocsp/"
+      - "https://firmadigital.bo/ocsp2/"
+      - "https://firmadigital.bo/ocsp3/"
     policy_oids:
       hardware_token: "1.3.6.1.4.1.41677.1.1"
       software: "1.3.6.1.4.1.41677.1.2"
@@ -61,3 +72,39 @@ profiles:
     loa: LoA-3
     require_crl: true
     root_cas_pem: []
+
+# OpenID Connect (OIDC / OAuth 2.0) & Digital Approval Identity Profiles (RFC-0002 §3.1, §3.3)
+oidc_profiles:
+  - id: bo-ciudadania-digital
+    name: "Ciudadanía Digital Bolivia (AGETIC - Ley N.º 1080)"
+    country: BO
+    loa: LoA-2
+    developer_portal: "https://developer.ciudadaniadigital.bo/docs/empezar"
+    demo_portal: "https://developer.ciudadania.demo.agetic.gob.bo"
+    discovery_path: "/.well-known/openid-configuration"
+    scopes:
+      - openid
+      - profile
+    mechanisms:
+      - authentication
+      - document_approval_json
+      - electronic_notifications
+    notes: "Supports OIDC authorization_code + JSON document approval (PolicyAdhesionPayload) with chronological integrity registry."
+
+  - id: orcid-oidc
+    name: "ORCID OpenID Connect (Academic Researchers)"
+    country: INT
+    loa: LoA-1
+    issuer_url: "https://orcid.org"
+    discovery_path: "/.well-known/openid-configuration"
+    scopes:
+      - openid
+
+  - id: github-oidc
+    name: "GitHub Identity (Immutable numeric databaseId)"
+    country: INT
+    loa: LoA-1
+    issuer_url: "https://token.actions.githubusercontent.com"
+    discovery_path: "/.well-known/openid-configuration"
+    scopes:
+      - openid

@@ -47,6 +47,32 @@ const (
 	ModalityComputeToDataJob    QueryModality = "compute-to-data"
 )
 
+// AuthMethod enumerates pluggable authentication & signing mechanisms governed by each custodian.
+type AuthMethod string
+
+const (
+	AuthMethodNone             AuthMethod = "none"
+	AuthMethodAPIKey           AuthMethod = "api_key"
+	AuthMethodOAuth2           AuthMethod = "oauth2"
+	AuthMethodOIDC             AuthMethod = "oidc"
+	AuthMethodEd25519          AuthMethod = "ed25519"
+	AuthMethodSSHKey           AuthMethod = "ssh_key"
+	AuthMethodMTLS             AuthMethod = "mtls"
+	AuthMethodX509Signature    AuthMethod = "digital_signature_x509"
+	AuthMethodDocumentApproval AuthMethod = "document_approval"
+)
+
+// AuthGovernancePolicy lets each custodian/system declare which auth mechanisms, providers,
+// operator-pinned public keys (e.g. machine ssh-ed25519 keys), and signature requirements are permitted.
+type AuthGovernancePolicy struct {
+	AllowedMethods        []AuthMethod `yaml:"allowed_methods" json:"allowed_methods"`
+	AllowedProviders      []string     `yaml:"allowed_providers,omitempty" json:"allowed_providers,omitempty"`
+	AllowedPublicKeys     []string     `yaml:"allowed_public_keys,omitempty" json:"allowed_public_keys,omitempty"`
+	RequireSignature      bool         `yaml:"require_signature" json:"require_signature"`
+	RequirePolicyAdhesion bool         `yaml:"require_policy_adhesion" json:"require_policy_adhesion"`
+	MinLoA                LoA          `yaml:"min_loa,omitempty" json:"min_loa,omitempty"`
+}
+
 var (
 	// ErrPolicyConsentRequired maps to HTTP 428 Precondition Required (RFC-0002 §4.1).
 	ErrPolicyConsentRequired = errors.New("POLICY_CONSENT_REQUIRED")
@@ -60,7 +86,108 @@ var (
 	ErrRevocationDataStale = errors.New("ERR_REVOCATION_DATA_STALE")
 	// ErrContextIsolationRequired maps to HTTP 403 Forbidden when L3 data is requested without okf.context_isolation.
 	ErrContextIsolationRequired = errors.New("CONTEXT_ISOLATION_REQUIRED")
+	// ErrAuthMethodNotAllowed maps to HTTP 403 Forbidden when an auth method is disallowed by custodian governance.
+	ErrAuthMethodNotAllowed = errors.New("AUTH_METHOD_NOT_ALLOWED")
+	// ErrAuthProviderNotAllowed maps to HTTP 403 Forbidden when an IdP/PKI provider is disallowed by custodian governance.
+	ErrAuthProviderNotAllowed = errors.New("AUTH_PROVIDER_NOT_ALLOWED")
+	// ErrSignatureRequired maps to HTTP 403 Forbidden when custodian governance requires cryptographic signature.
+	ErrSignatureRequired = errors.New("SIGNATURE_REQUIRED")
+	// ErrPublicKeyNotAllowed maps to HTTP 403 Forbidden when a presented SSH/Ed25519 key is not in custodian allowed_public_keys.
+	ErrPublicKeyNotAllowed = errors.New("PUBLIC_KEY_NOT_ALLOWED")
 )
+
+// DefaultAuthGovernanceForLayer returns baseline custodian auth rules for a layer when no custom override is configured.
+func DefaultAuthGovernanceForLayer(layer AccessLayer) AuthGovernancePolicy {
+	switch layer {
+	case LayerL0OpenStatic:
+		return AuthGovernancePolicy{
+			AllowedMethods: []AuthMethod{AuthMethodNone},
+			MinLoA:         LoA0Anonymous,
+		}
+	case LayerL1Attested:
+		return AuthGovernancePolicy{
+			AllowedMethods:        []AuthMethod{AuthMethodOIDC, AuthMethodOAuth2, AuthMethodAPIKey, AuthMethodEd25519, AuthMethodSSHKey},
+			RequirePolicyAdhesion: true,
+			MinLoA:                LoA1Attributed,
+		}
+	case LayerL2GovernedSQL:
+		return AuthGovernancePolicy{
+			AllowedMethods:        []AuthMethod{AuthMethodOIDC, AuthMethodOAuth2, AuthMethodEd25519, AuthMethodSSHKey, AuthMethodMTLS, AuthMethodX509Signature, AuthMethodDocumentApproval},
+			RequirePolicyAdhesion: true,
+			MinLoA:                LoA2Institutional,
+		}
+	default: // L3
+		return AuthGovernancePolicy{
+			AllowedMethods:        []AuthMethod{AuthMethodX509Signature, AuthMethodMTLS, AuthMethodSSHKey},
+			RequireSignature:      true,
+			RequirePolicyAdhesion: true,
+			MinLoA:                LoA3QualifiedQES,
+		}
+	}
+}
+
+func normalizeAuthorizedKeyHex(rawKey string) string {
+	trimmed := strings.TrimSpace(rawKey)
+	if trimmed == "" {
+		return ""
+	}
+	if pub, _, err := ResolveSignaturePublicKey(Signature{PublicKey: trimmed}); err == nil && len(pub) == ed25519.PublicKeySize {
+		return hex.EncodeToString(pub)
+	}
+	return strings.ToLower(trimmed)
+}
+
+// ValidateAuthGovernance enforces a custodian's internal auth governance policy (which methods,
+// IdP/PKI providers, operator-configured SSH/Ed25519 keys, signature requirements, and minimum LoA are permitted).
+func ValidateAuthGovernance(gov AuthGovernancePolicy, method AuthMethod, provider string, isSigned bool, subjectLoA LoA, presentedPublicKey ...string) error {
+	normMethod := AuthMethod(strings.ToLower(strings.TrimSpace(string(method))))
+	methodAllowed := false
+	for _, m := range gov.AllowedMethods {
+		if AuthMethod(strings.ToLower(strings.TrimSpace(string(m)))) == normMethod {
+			methodAllowed = true
+			break
+		}
+	}
+	if !methodAllowed {
+		return fmt.Errorf("%w: auth method '%s' is not permitted by custodian governance", ErrAuthMethodNotAllowed, method)
+	}
+	if len(gov.AllowedProviders) > 0 && normMethod != AuthMethodSSHKey && normMethod != AuthMethodEd25519 {
+		normProv := strings.ToLower(strings.TrimSpace(provider))
+		provAllowed := false
+		for _, p := range gov.AllowedProviders {
+			if strings.ToLower(strings.TrimSpace(p)) == normProv && normProv != "" {
+				provAllowed = true
+				break
+			}
+		}
+		if !provAllowed {
+			return fmt.Errorf("%w: auth provider '%s' is not in custodian allowlist", ErrAuthProviderNotAllowed, provider)
+		}
+	}
+	if len(gov.AllowedPublicKeys) > 0 && (normMethod == AuthMethodSSHKey || normMethod == AuthMethodEd25519) {
+		pres := ""
+		if len(presentedPublicKey) > 0 {
+			pres = normalizeAuthorizedKeyHex(presentedPublicKey[0])
+		}
+		keyMatched := false
+		for _, allowed := range gov.AllowedPublicKeys {
+			if pres != "" && normalizeAuthorizedKeyHex(allowed) == pres {
+				keyMatched = true
+				break
+			}
+		}
+		if !keyMatched {
+			return fmt.Errorf("%w: presented key is not in custodian allowed_public_keys", ErrPublicKeyNotAllowed)
+		}
+	}
+	if gov.RequireSignature && !isSigned {
+		return fmt.Errorf("%w: custodian governance requires a cryptographically signed request", ErrSignatureRequired)
+	}
+	if gov.MinLoA != "" && !MeetsLoA(subjectLoA, gov.MinLoA) {
+		return fmt.Errorf("%w: custodian governance requires %s, got %s", ErrInsufficientLoA, gov.MinLoA, subjectLoA)
+	}
+	return nil
+}
 
 // ParseAccessLayer normalizes and validates an access layer string.
 func ParseAccessLayer(raw string) (AccessLayer, error) {
@@ -165,15 +292,17 @@ func ValidateLayerAccess(req LayerAccessRequest) error {
 
 // PolicyConsentChallenge models the HTTP 428 Precondition Required payload (RFC-0002 §4.1).
 type PolicyConsentChallenge struct {
-	ErrorCode       string      `json:"error_code"`
-	ResourceURI     string      `json:"resource_uri"`
-	AccessLayer     AccessLayer `json:"access_layer"`
-	RequiredLoA     LoA         `json:"required_loa"`
-	PolicyJCSSHA256 string      `json:"policy_jcs_sha256"`
-	PolicySummary   string      `json:"policy_summary"`
-	Nonce           string      `json:"nonce"`
-	ExpiresAt       string      `json:"expires_at"`
-	GrantsEndpoint  string      `json:"grants_endpoint"`
+	ErrorCode          string       `json:"error_code"`
+	ResourceURI        string       `json:"resource_uri"`
+	AccessLayer        AccessLayer  `json:"access_layer"`
+	RequiredLoA        LoA          `json:"required_loa"`
+	AllowedAuthMethods []AuthMethod `json:"allowed_auth_methods,omitempty"`
+	AllowedProviders   []string     `json:"allowed_providers,omitempty"`
+	PolicyJCSSHA256    string       `json:"policy_jcs_sha256"`
+	PolicySummary      string       `json:"policy_summary"`
+	Nonce              string       `json:"nonce"`
+	ExpiresAt          string       `json:"expires_at"`
+	GrantsEndpoint     string       `json:"grants_endpoint"`
 }
 
 // PolicyAdhesionPayload is the canonical JCS payload signed by the human/institutional credential in Step 1.

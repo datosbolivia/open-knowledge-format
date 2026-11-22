@@ -24,22 +24,43 @@ var (
 	ErrInvalidCertificateChain = errors.New("INVALID_CERTIFICATE_CHAIN")
 )
 
-// PKIProfileConfig models schemas/pki_profiles.yaml (RFC-0002 §3.3).
+// PKIProfileConfig models schemas/pki_profiles.yaml (RFC-0002 §3.3), covering both
+// RFC 5280 X.509 PKI trust profiles and OIDC/Digital Approval identity providers.
 type PKIProfileConfig struct {
-	Version  string       `yaml:"version" json:"version"`
-	Profiles []PKIProfile `yaml:"profiles" json:"profiles"`
+	Version      string        `yaml:"version" json:"version"`
+	Profiles     []PKIProfile  `yaml:"profiles" json:"profiles"`
+	OIDCProfiles []OIDCProfile `yaml:"oidc_profiles" json:"oidc_profiles,omitempty"`
+}
+
+// OIDCProfile describes an externalized OpenID Connect / Digital Approval provider
+// (e.g. Ciudadanía Digital Bolivia Ley 1080, ORCID OIDC, GitHub OIDC).
+type OIDCProfile struct {
+	ID              string   `yaml:"id" json:"id"`
+	Name            string   `yaml:"name" json:"name"`
+	Country         string   `yaml:"country" json:"country"`
+	LoA             LoA      `yaml:"loa" json:"loa"`
+	IssuerURL       string   `yaml:"issuer_url" json:"issuer_url,omitempty"`
+	DeveloperPortal string   `yaml:"developer_portal" json:"developer_portal,omitempty"`
+	DemoPortal      string   `yaml:"demo_portal" json:"demo_portal,omitempty"`
+	DiscoveryPath   string   `yaml:"discovery_path" json:"discovery_path,omitempty"`
+	Scopes          []string `yaml:"scopes" json:"scopes,omitempty"`
+	Mechanisms      []string `yaml:"mechanisms" json:"mechanisms,omitempty"`
+	Notes           string   `yaml:"notes" json:"notes,omitempty"`
 }
 
 // PKIProfile describes a single national or institutional RFC 5280 trust profile.
 type PKIProfile struct {
-	ID         string            `yaml:"id" json:"id"`
-	Name       string            `yaml:"name" json:"name"`
-	Country    string            `yaml:"country" json:"country"`
-	LoA        LoA               `yaml:"loa" json:"loa"`
-	RequireCRL bool              `yaml:"require_crl" json:"require_crl"`
-	RootCAsPEM []string          `yaml:"root_cas_pem" json:"root_cas_pem,omitempty"`
-	CRLURLs    []string          `yaml:"crl_urls" json:"crl_urls,omitempty"`
-	PolicyOIDs map[string]string `yaml:"policy_oids" json:"policy_oids,omitempty"`
+	ID             string            `yaml:"id" json:"id"`
+	Name           string            `yaml:"name" json:"name"`
+	Country        string            `yaml:"country" json:"country"`
+	LoA            LoA               `yaml:"loa" json:"loa"`
+	RequireCRL     bool              `yaml:"require_crl" json:"require_crl"`
+	RootCAsPEM     []string          `yaml:"root_cas_pem" json:"root_cas_pem,omitempty"`
+	RootCAURLs     []string          `yaml:"root_ca_urls" json:"root_ca_urls,omitempty"`
+	IssuerCertURLs []string          `yaml:"issuer_cert_urls" json:"issuer_cert_urls,omitempty"`
+	CRLURLs        []string          `yaml:"crl_urls" json:"crl_urls,omitempty"`
+	OCSPURLs       []string          `yaml:"ocsp_urls" json:"ocsp_urls,omitempty"`
+	PolicyOIDs     map[string]string `yaml:"policy_oids" json:"policy_oids,omitempty"`
 }
 
 // VerifiedX509Identity is the canonical identity extracted after RFC 5280 chain + OID + CRL verification.
@@ -76,6 +97,20 @@ func (c *PKIProfileConfig) FindProfile(id string) (*PKIProfile, error) {
 		}
 	}
 	return nil, fmt.Errorf("%w: '%s'", ErrPKIProfileNotFound, id)
+}
+
+// FindOIDCProfile returns an OIDCProfile by ID (e.g. "bo-ciudadania-digital").
+func (c *PKIProfileConfig) FindOIDCProfile(id string) (*OIDCProfile, error) {
+	if c == nil {
+		return nil, ErrPKIProfileNotFound
+	}
+	target := strings.ToLower(strings.TrimSpace(id))
+	for i := range c.OIDCProfiles {
+		if strings.ToLower(strings.TrimSpace(c.OIDCProfiles[i].ID)) == target {
+			return &c.OIDCProfiles[i], nil
+		}
+	}
+	return nil, fmt.Errorf("%w: oidc '%s'", ErrPKIProfileNotFound, id)
 }
 
 type crlEntry struct {

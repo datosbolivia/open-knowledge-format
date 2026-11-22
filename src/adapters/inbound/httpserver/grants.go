@@ -179,16 +179,19 @@ func writePolicyConsentChallenge(w http.ResponseWriter, resourceURI string, laye
 	if policyHash == "" {
 		policyHash, _ = domain.ComputePolicyJCSHash(map[string]interface{}{"access_layer": string(layer)})
 	}
+	gov := domain.DefaultAuthGovernanceForLayer(layer)
 	challenge := domain.PolicyConsentChallenge{
-		ErrorCode:       "POLICY_CONSENT_REQUIRED",
-		ResourceURI:     resourceURI,
-		AccessLayer:     layer,
-		RequiredLoA:     domain.RequiredLoAForLayer(layer),
-		PolicyJCSSHA256: policyHash,
-		PolicySummary:   fmt.Sprintf("Access to %s resource requires signed PolicyGrant (%s).", layer, domain.RequiredLoAForLayer(layer)),
-		Nonce:           randomHexID("nonce_", 16),
-		ExpiresAt:       time.Now().UTC().Add(10 * time.Minute).Format(time.RFC3339),
-		GrantsEndpoint:  "/okf/v1/grants",
+		ErrorCode:          "POLICY_CONSENT_REQUIRED",
+		ResourceURI:        resourceURI,
+		AccessLayer:        layer,
+		RequiredLoA:        domain.RequiredLoAForLayer(layer),
+		AllowedAuthMethods: gov.AllowedMethods,
+		AllowedProviders:   gov.AllowedProviders,
+		PolicyJCSSHA256:    policyHash,
+		PolicySummary:      fmt.Sprintf("Access to %s resource requires signed PolicyGrant (%s).", layer, domain.RequiredLoAForLayer(layer)),
+		Nonce:              randomHexID("nonce_", 16),
+		ExpiresAt:          time.Now().UTC().Add(10 * time.Minute).Format(time.RFC3339),
+		GrantsEndpoint:     "/okf/v1/grants",
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusPreconditionRequired) // 428

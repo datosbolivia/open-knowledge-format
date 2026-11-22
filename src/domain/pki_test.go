@@ -74,6 +74,16 @@ func TestVerifyX509Credential_FirmaDigitalProfile_CRLFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindProfile bo-adsib-ley164: %v", err)
 	}
+	if len(boProfile.CRLURLs) != 3 || len(boProfile.OCSPURLs) != 3 {
+		t.Fatalf("expected 3 real CRL URLs and 3 OCSP URLs for firmadigital.bo, got %d / %d", len(boProfile.CRLURLs), len(boProfile.OCSPURLs))
+	}
+	cdProfile, err := cfg.FindOIDCProfile("bo-ciudadania-digital")
+	if err != nil {
+		t.Fatalf("FindOIDCProfile bo-ciudadania-digital: %v", err)
+	}
+	if cdProfile.LoA != LoA2Institutional || cdProfile.DiscoveryPath != "/.well-known/openid-configuration" {
+		t.Fatalf("unexpected Ciudadania Digital OIDC profile: %+v", cdProfile)
+	}
 
 	hwOID, _ := ParseOIDString(boProfile.PolicyOIDs["hardware_token"])
 	pubOffOID, _ := ParseOIDString(boProfile.PolicyOIDs["public_official"])
