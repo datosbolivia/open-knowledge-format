@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -64,7 +65,7 @@ type DCATDatasetJSON struct {
 	ExactMatch      []string                          `json:"skos:exactMatch,omitempty"`
 	CloseMatch      []string                          `json:"skos:closeMatch,omitempty"`
 	Broader         []string                          `json:"skos:broader,omitempty"`
-	ConformsTo      []Contract                        `json:"dcat:conformsTo,omitempty"`
+	ConformsTo      []Contract                        `json:"dct:conformsTo,omitempty"`
 	WasDerivedFrom  []interface{}                     `json:"prov:wasDerivedFrom,omitempty"`
 	Generated       *GeneratedSpec                    `json:"prov:qualifiedGeneration,omitempty"`
 	Verified        []VerificationRecord              `json:"prov:wasAttributedTo,omitempty"`
@@ -78,7 +79,7 @@ type DCATDatasetJSON struct {
 	Spatial         *SpatialCoverage                  `json:"dct:spatial,omitempty"`
 	Temporal        *TemporalCoverage                 `json:"dct:temporal,omitempty"`
 	Quality         *QualityProfile                   `json:"dqv:hasQualityMeasurement,omitempty"`
-	Transformations []LineageTransformation           `json:"prov:wasGeneratedByActivity,omitempty"`
+	Transformations []LineageTransformation           `json:"prov:wasGeneratedBy,omitempty"`
 	Signatures      []Signature                       `json:"okf:signatures,omitempty"`
 	Distribution    []DCATDistribution                `json:"dcat:distribution,omitempty"`
 	Extras          map[string]map[string]interface{} `json:"_extras,omitempty"`
@@ -86,11 +87,185 @@ type DCATDatasetJSON struct {
 }
 
 const (
-	// DCATContext is the JSON-LD context document for DCAT serialization.
-	DCATContext = "https://www.w3.org/ns/dcat.jsonld"
 	// CKANDataPackageProfile identifies the Frictionless/cross-storage bridge serialization.
 	CKANDataPackageProfile = "ckan-datapackage"
 )
+
+func dcatInlineContext() map[string]interface{} {
+	ctx := map[string]interface{}{"@version": 1.1}
+	for k, v := range W3CStandardNamespaces() {
+		ctx[k] = v
+	}
+	return ctx
+}
+
+// ToCKANActionJSON serializes an ODKF DataProduct into native CKAN Action API v3
+// (package_create / package_show) JSON with string-valued extras [{"key": k, "value": v}].
+func (dp *DataProduct) ToCKANActionJSON() ([]byte, error) {
+	title := strings.TrimSpace(dp.Manifest.Title)
+	name := Slugify(title)
+	if strings.TrimSpace(dp.ID) != "" && (title == "" || len(dp.Manifest.Extras) > 0) {
+		name = strings.TrimSpace(dp.ID)
+	}
+	ckanExtrasNS := dp.Manifest.Extras["ckan"]
+	if rawName, ok := ckanExtrasNS["name"].(string); ok && strings.TrimSpace(rawName) != "" {
+		name = strings.TrimSpace(rawName)
+	}
+
+	resources := make([]map[string]interface{}, 0, len(dp.Resources))
+	for _, r := range dp.Resources {
+		resItem := map[string]interface{}{
+			"name":   r.Name,
+			"url":    r.Path,
+			"format": strings.ToUpper(strings.TrimSpace(r.Format)),
+		}
+		if r.Description != "" {
+			resItem["description"] = r.Description
+		}
+		if r.BytesCount > 0 {
+			resItem["size"] = r.BytesCount
+		}
+		if r.HashSHA256 != "" {
+			resItem["hash"] = r.HashSHA256
+		}
+		resources = append(resources, resItem)
+	}
+
+	var tags []map[string]interface{}
+	for _, t := range dp.Manifest.Tags {
+		if strings.TrimSpace(t) != "" {
+			tags = append(tags, map[string]interface{}{"name": strings.TrimSpace(t)})
+		}
+	}
+
+	encodeExtraVal := func(v interface{}) string {
+		if s, ok := v.(string); ok {
+			return s
+		}
+		b, err := json.Marshal(v)
+		if err != nil {
+			return fmt.Sprintf("%v", v)
+		}
+		return string(b)
+	}
+
+	extrasKV := make(map[string]string)
+	setExtraJSON := func(key string, val interface{}) {
+		if val == nil {
+			return
+		}
+		extrasKV[key] = encodeExtraVal(val)
+	}
+	if dp.Manifest.Nature != "" {
+		extrasKV["okf:nature"] = dp.Manifest.Nature
+	}
+	if dp.Manifest.Status != "" {
+		extrasKV["okf:status"] = dp.Manifest.Status
+	}
+	if dp.Manifest.StaleAfter != "" {
+		extrasKV["okf:stale_after"] = dp.Manifest.StaleAfter
+	}
+	if dp.Manifest.Policy != nil {
+		setExtraJSON("okf:policy", dp.Manifest.Policy)
+	}
+	if len(dp.Manifest.Policies) > 0 {
+		setExtraJSON("okf:policies", dp.Manifest.Policies)
+	}
+	if len(dp.Manifest.Signatures) > 0 {
+		setExtraJSON("okf:signatures", dp.Manifest.Signatures)
+	}
+	if len(dp.Manifest.Dimensions) > 0 {
+		setExtraJSON("okf:dimensions", []string(dp.Manifest.Dimensions))
+	}
+	if len(dp.Manifest.SKOS) > 0 {
+		setExtraJSON("okf:skos", []string(dp.Manifest.SKOS))
+	}
+	if dp.Manifest.Spatial != nil {
+		setExtraJSON("okf:spatial", dp.Manifest.Spatial)
+	}
+	if dp.Manifest.Temporal != nil {
+		setExtraJSON("okf:temporal", dp.Manifest.Temporal)
+	}
+	if len(dp.Manifest.Contracts) > 0 {
+		setExtraJSON("okf:contracts", dp.Manifest.Contracts)
+	}
+	if emitter := dp.Manifest.Lineage.Emitter; emitter != nil {
+		extrasKV["okf:emitter"] = emitter.By
+	} else if dp.Manifest.Emitter != nil {
+		extrasKV["okf:emitter"] = dp.Manifest.Emitter.By
+	}
+	if len(dp.Manifest.CustomFields) > 0 {
+		setExtraJSON("okf:custom_fields", dp.Manifest.CustomFields)
+	}
+	otherExtras := make(map[string]map[string]interface{})
+	for ns, kv := range dp.Manifest.Extras {
+		if ns != "ckan" && len(kv) > 0 {
+			otherExtras[ns] = kv
+		}
+	}
+	if len(otherExtras) > 0 {
+		setExtraJSON("okf:extras", otherExtras)
+	}
+
+	out := map[string]interface{}{
+		"name":      name,
+		"resources": resources,
+	}
+	if title != "" {
+		out["title"] = title
+	}
+	desc := firstNonEmptyString(dp.Description, dp.Manifest.Description)
+	if desc != "" {
+		out["notes"] = desc
+	}
+	if dp.Manifest.License != "" {
+		out["license_id"] = dp.Manifest.License
+	}
+	if dp.Manifest.Lineage.Version != "" {
+		out["version"] = dp.Manifest.Lineage.Version
+	}
+	if len(tags) > 0 {
+		out["tags"] = tags
+	}
+
+	// Rehydrate CKAN extras & root-level CKAN properties from _extras.ckan
+	rootReserved := map[string]bool{
+		"name": true, "title": true, "notes": true, "license_id": true,
+		"version": true, "tags": true, "resources": true, "extras": true,
+	}
+	if ckanExtrasNS != nil {
+		if rawExtrasMap, ok := ckanExtrasNS["ckan_extras"].(map[string]interface{}); ok {
+			for k, v := range rawExtrasMap {
+				if _, exists := extrasKV[k]; !exists {
+					extrasKV[k] = encodeExtraVal(v)
+				}
+			}
+		}
+		for k, v := range ckanExtrasNS {
+			if k == "ckan_extras" || k == "ckan_extras_list" || rootReserved[k] {
+				continue
+			}
+			out[k] = v
+		}
+	}
+
+	extraKeys := make([]string, 0, len(extrasKV))
+	for k := range extrasKV {
+		extraKeys = append(extraKeys, k)
+	}
+	sort.Strings(extraKeys)
+	extrasList := make([]map[string]string, 0, len(extraKeys))
+	for _, k := range extraKeys {
+		extrasList = append(extrasList, map[string]string{
+			"key":   k,
+			"value": extrasKV[k],
+		})
+	}
+	if len(extrasList) > 0 {
+		out["extras"] = extrasList
+	}
+	return json.MarshalIndent(out, "", "  ")
+}
 
 // ToCKANDataPackageJSON converts an ODKF DataProduct into CKAN/Frictionless JSON,
 // rehydrating _extras.ckan to top-level/extras and preserving all OKF paradata without loss.
@@ -303,9 +478,54 @@ func parseDataPackageLikeJSON(data []byte, sourceNS string) (*DataProduct, error
 		if envMap, ok := rawMap[envKey].(map[string]interface{}); ok {
 			restoreOKFEnvelope(&mf, envMap, sourceNS)
 		} else if envList, ok := rawMap[envKey].([]interface{}); ok {
-			// Native CKAN action API uses [{"key": "...", "value": "..."}]
-			nsMap := EnsureExtrasNamespace(&mf.Extras, sourceNS)
-			nsMap["ckan_extras_list"] = envList
+			// Native CKAN Action API v3 uses [{"key": "...", "value": "..."}]
+			ckanActionEnv := make(map[string]interface{})
+			rawCKANExtras := make(map[string]interface{})
+			for _, item := range envList {
+				entry, okE := item.(map[string]interface{})
+				if !okE {
+					continue
+				}
+				k := strings.TrimSpace(fmt.Sprintf("%v", entry["key"]))
+				if k == "" || k == "<nil>" {
+					continue
+				}
+				rawVal := entry["value"]
+				decodedVal := rawVal
+				if vs, okStr := rawVal.(string); okStr {
+					tr := strings.TrimSpace(vs)
+					if (strings.HasPrefix(tr, "{") && strings.HasSuffix(tr, "}")) ||
+						(strings.HasPrefix(tr, "[") && strings.HasSuffix(tr, "]")) ||
+						tr == "true" || tr == "false" {
+						var parsedJSON interface{}
+						if json.Unmarshal([]byte(tr), &parsedJSON) == nil {
+							decodedVal = parsedJSON
+						}
+					}
+				}
+				switch {
+				case strings.HasPrefix(k, "okf:"):
+					subKey := strings.TrimPrefix(k, "okf:")
+					if subKey == "extras" {
+						ckanActionEnv["_extras"] = decodedVal
+					} else if subKey == "custom_fields" {
+						ckanActionEnv["okf_custom_fields"] = decodedVal
+					} else {
+						ckanActionEnv[subKey] = decodedVal
+					}
+				case k == "x-policy":
+					ckanActionEnv["policy"] = decodedVal
+				default:
+					rawCKANExtras[k] = rawVal
+				}
+			}
+			if len(ckanActionEnv) > 0 {
+				restoreOKFEnvelope(&mf, ckanActionEnv, sourceNS)
+			}
+			if len(rawCKANExtras) > 0 {
+				nsMap := EnsureExtrasNamespace(&mf.Extras, sourceNS)
+				nsMap["ckan_extras"] = rawCKANExtras
+			}
 		}
 	}
 
@@ -334,13 +554,18 @@ func parseDataPackageLikeJSON(data []byte, sourceNS string) (*DataProduct, error
 			rFmt := strings.ToLower(firstNonEmptyString(rm["format"]))
 			rHash := firstNonEmptyString(rm["hash"], rm["sha256"])
 			var rBytes int64
-			switch bv := rm["bytes"].(type) {
-			case int:
-				rBytes = int64(bv)
-			case int64:
-				rBytes = bv
-			case float64:
-				rBytes = int64(bv)
+			for _, bField := range []interface{}{rm["bytes"], rm["size"]} {
+				switch bv := bField.(type) {
+				case int:
+					rBytes = int64(bv)
+				case int64:
+					rBytes = bv
+				case float64:
+					rBytes = int64(bv)
+				}
+				if rBytes > 0 {
+					break
+				}
 			}
 			resources = append(resources, Resource{
 				Name:        rName,
@@ -368,8 +593,8 @@ func restoreOKFEnvelope(mf *Manifest, env map[string]interface{}, defaultNS stri
 	envelopeKnown := map[string]bool{
 		"dimensions": true, "skos": true, "spatial": true, "temporal": true,
 		"status": true, "stale_after": true, "nature": true, "generated": true,
-		"verified": true, "policy": true, "policies": true, "signatures": true,
-		"emitter": true, "okf_custom_fields": true, "_extras": true,
+		"verified": true, "policy": true, "policies": true, "contracts": true,
+		"signatures": true, "emitter": true, "okf_custom_fields": true, "_extras": true,
 	}
 	rawBytes, err := json.Marshal(env)
 	if err == nil {
@@ -385,6 +610,7 @@ func restoreOKFEnvelope(mf *Manifest, env map[string]interface{}, defaultNS stri
 			Verified     []VerificationRecord              `json:"verified"`
 			Policy       interface{}                       `json:"policy"`
 			Policies     []PolicySpec                      `json:"policies"`
+			Contracts    []Contract                        `json:"contracts"`
 			Signatures   []Signature                       `json:"signatures"`
 			CustomFields map[string]interface{}            `json:"okf_custom_fields"`
 			Extras       map[string]map[string]interface{} `json:"_extras"`
@@ -422,6 +648,9 @@ func restoreOKFEnvelope(mf *Manifest, env map[string]interface{}, defaultNS stri
 			}
 			if len(partial.Policies) > 0 {
 				mf.Policies = partial.Policies
+			}
+			if len(partial.Contracts) > 0 {
+				mf.Contracts = partial.Contracts
 			}
 			if len(partial.Signatures) > 0 {
 				mf.Signatures = partial.Signatures
@@ -468,7 +697,7 @@ func (dp *DataProduct) ToDCATJSON() ([]byte, error) {
 	}
 
 	out := DCATDatasetJSON{
-		Context:         DCATContext,
+		Context:         dcatInlineContext(),
 		Type:            dcatType,
 		ID:              firstNonEmptyString(dp.Manifest.Resource, dp.ID),
 		Title:           dp.Manifest.Title,
@@ -538,11 +767,13 @@ func FromDCATJSON(data []byte) (*DataProduct, error) {
 		"dct:description": true, "dcterms:description": true, "dct:license": true, "dcterms:license": true,
 		"dct:issued": true, "dct:modified": true, "owl:versionInfo": true, "dcat:keyword": true,
 		"dcat:theme": true, "skos:exactMatch": true, "skos:closeMatch": true, "skos:broader": true,
-		"dcat:conformsTo": true, "prov:wasDerivedFrom": true, "prov:qualifiedGeneration": true,
+		"dct:conformsTo": true, "dcterms:conformsTo": true, "dcat:conformsTo": true,
+		"prov:wasDerivedFrom": true, "prov:qualifiedGeneration": true,
 		"prov:wasAttributedTo": true, "odrl:hasPolicy": true, "okf:policies": true, "okf:nature": true,
 		"okf:status": true, "okf:staleAfter": true, "okf:dimensions": true, "okf:semanticFields": true,
 		"dct:spatial": true, "dct:temporal": true, "dqv:hasQualityMeasurement": true,
-		"prov:wasGeneratedByActivity": true, "okf:signatures": true, "dcat:distribution": true,
+		"prov:wasGeneratedBy": true, "prov:wasGeneratedByActivity": true,
+		"okf:signatures": true, "dcat:distribution": true,
 		"_extras": true, "okf:customFields": true,
 	}
 
@@ -550,6 +781,32 @@ func FromDCATJSON(data []byte) (*DataProduct, error) {
 	desc := firstNonEmptyString(parsed.Description, raw["dcterms:description"], raw["description"])
 	license := firstNonEmptyString(parsed.License, raw["dcterms:license"], raw["license"])
 	typ := firstNonEmptyString(parsed.Type, "dcat:Dataset")
+
+	contracts := parsed.ConformsTo
+	if len(contracts) == 0 {
+		for _, legacyKey := range []string{"dcterms:conformsTo", "dcat:conformsTo"} {
+			if rawC, okC := raw[legacyKey]; okC && rawC != nil {
+				if cb, errC := json.Marshal(rawC); errC == nil {
+					var legacyContracts []Contract
+					if json.Unmarshal(cb, &legacyContracts) == nil && len(legacyContracts) > 0 {
+						contracts = legacyContracts
+						break
+					}
+				}
+			}
+		}
+	}
+	transformations := parsed.Transformations
+	if len(transformations) == 0 {
+		if rawT, okT := raw["prov:wasGeneratedByActivity"]; okT && rawT != nil {
+			if tb, errT := json.Marshal(rawT); errT == nil {
+				var legacyTrans []LineageTransformation
+				if json.Unmarshal(tb, &legacyTrans) == nil && len(legacyTrans) > 0 {
+					transformations = legacyTrans
+				}
+			}
+		}
+	}
 
 	mf := Manifest{
 		Type:           typ,
@@ -562,7 +819,7 @@ func FromDCATJSON(data []byte) (*DataProduct, error) {
 		ExactMatch:     parsed.ExactMatch,
 		CloseMatch:     parsed.CloseMatch,
 		Broader:        parsed.Broader,
-		Contracts:      parsed.ConformsTo,
+		Contracts:      contracts,
 		Sources:        parsed.WasDerivedFrom,
 		Generated:      parsed.Generated,
 		Verified:       parsed.Verified,
@@ -581,7 +838,7 @@ func FromDCATJSON(data []byte) (*DataProduct, error) {
 		CustomFields:   parsed.CustomFields,
 		Lineage: Lineage{
 			Version:         parsed.Version,
-			Transformations: parsed.Transformations,
+			Transformations: transformations,
 		},
 	}
 	if parsed.Modified != "" {
@@ -969,6 +1226,9 @@ func DetectManifestFormat(data []byte) string {
 		if _, hasSTAC := raw["stac_version"]; hasSTAC {
 			return "stac"
 		}
+		if _, isMapCtx := raw["@context"].(map[string]interface{}); isMapCtx {
+			return "dcat"
+		}
 		if ctx, ok := raw["@context"].(string); ok {
 			if strings.Contains(ctx, "schema.org") {
 				return "schema-org"
@@ -980,6 +1240,9 @@ func DetectManifestFormat(data []byte) string {
 				return "schema-org"
 			}
 			return "dcat"
+		}
+		if extrasList, hasExtrasArr := raw["extras"].([]interface{}); hasExtrasArr && len(extrasList) >= 0 {
+			return "ckan-action"
 		}
 		if _, hasExtras := raw["extras"]; hasExtras {
 			return "ckan"
@@ -995,7 +1258,7 @@ func DetectManifestFormat(data []byte) string {
 }
 
 // ImportDataProduct parses raw manifest bytes in sourceFormat ("auto", "okf", "dcat", "w3c-jsonld",
-// "ckan", "datapackage", "frictionless", "stac", "schema-org") into a canonical DataProduct.
+// "ckan", "ckan-action", "datapackage", "frictionless", "stac", "schema-org") into a canonical DataProduct.
 func ImportDataProduct(input []byte, sourceFormat string, fallbackID string) (*DataProduct, error) {
 	src := strings.ToLower(strings.TrimSpace(sourceFormat))
 	if src == "" || src == "auto" {
@@ -1006,7 +1269,7 @@ func ImportDataProduct(input []byte, sourceFormat string, fallbackID string) (*D
 		return ParseOKFMarkdownToDataProduct(string(input), fallbackID)
 	case "dcat", "w3c", "w3c-jsonld", "jsonld":
 		return FromDCATJSON(input)
-	case "ckan":
+	case "ckan", "ckan-action", "ckan-v3", "ckan-api":
 		return FromCKANJSON(input)
 	case "datapackage", "frictionless":
 		return FromFrictionlessDataPackage(input)
@@ -1020,7 +1283,7 @@ func ImportDataProduct(input []byte, sourceFormat string, fallbackID string) (*D
 }
 
 // ExportDataProduct serializes a canonical DataProduct into targetFormat ("okf", "dcat", "w3c-jsonld",
-// "ckan", "datapackage", "frictionless", "stac", "schema-org").
+// "ckan", "ckan-action", "datapackage", "frictionless", "stac", "schema-org").
 func ExportDataProduct(dp *DataProduct, targetFormat string) ([]byte, error) {
 	tgt := strings.ToLower(strings.TrimSpace(targetFormat))
 	switch tgt {
@@ -1030,6 +1293,8 @@ func ExportDataProduct(dp *DataProduct, targetFormat string) ([]byte, error) {
 		return dp.ToDCATJSON()
 	case "ckan":
 		return dp.ToCKANDataPackageJSON()
+	case "ckan-action", "ckan-v3", "ckan-api":
+		return dp.ToCKANActionJSON()
 	case "datapackage", "frictionless":
 		return dp.ToFrictionlessDataPackageJSON()
 	case "stac":

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ type Dependencies struct {
 	QueryUC       *usecases.QueryDataProductUseCase
 	TranslateUC   *usecases.TranslateUseCase
 	InteractUC    *usecases.InteractUseCase
+	SearchUC      *usecases.SearchKnowledgeUseCase
 	AppConfig     domain.Config
 }
 
@@ -261,6 +263,7 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			},
 			"endpoints": map[string]interface{}{
 				"catalog": "/api/catalog",
+				"search":  "/api/search",
 				"query":   "/api/query",
 				"sql":     "/api/sql",
 				"grants":  "/okf/v1/grants",
@@ -274,6 +277,7 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			},
 			"capabilities": map[string]interface{}{
 				"search":          true,
+				"search_port":     deps.SearchUC != nil,
 				"sql_query":       true,
 				"knowledge_graph": true,
 				"w3c_translation": true,
@@ -302,7 +306,7 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 		ctxMap["description"] = "dcterms:description"
 		ctxMap["license"] = "dcterms:license"
 		ctxMap["tags"] = "dcat:keyword"
-		ctxMap["contracts"] = "dcat:conformsTo"
+		ctxMap["contracts"] = "dcterms:conformsTo"
 		ctxMap["sources"] = "prov:wasDerivedFrom"
 		ctxMap["generated"] = "prov:qualifiedGeneration"
 		ctxMap["verified"] = "prov:wasAttributedTo"
@@ -444,6 +448,57 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(cat)
+	})
+
+	// 3b. REST API: /api/search (Full-Text & Knowledge Graph SearchPort endpoint)
+	mux.HandleFunc("/api/search", func(w http.ResponseWriter, r *http.Request) {
+		setCorsHeadersIfEnabled(w, cfg.EnableCors)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if deps.SearchUC == nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "SearchPort service is not configured")
+			return
+		}
+		var q domain.SearchQuery
+		switch r.Method {
+		case http.MethodGet:
+			qp := r.URL.Query()
+			q.Query = qp.Get("q")
+			if dk := strings.TrimSpace(qp.Get("doc_kind")); dk != "" {
+				q.DocKinds = strings.Split(dk, ",")
+			}
+			if dm := strings.TrimSpace(qp.Get("domain")); dm != "" {
+				q.Domains = strings.Split(dm, ",")
+			}
+			if fb := strings.TrimSpace(qp.Get("facet_by")); fb != "" {
+				q.FacetBy = strings.Split(fb, ",")
+			}
+			if limStr := strings.TrimSpace(qp.Get("limit")); limStr != "" {
+				if lim, err := strconv.Atoi(limStr); err == nil {
+					q.Limit = lim
+				}
+			}
+		case http.MethodPost:
+			if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+				writeJSONError(w, http.StatusBadRequest, "Invalid JSON SearchQuery body")
+				return
+			}
+		default:
+			w.Header().Set("Allow", "GET, POST, OPTIONS")
+			writeJSONError(w, http.StatusMethodNotAllowed, "GET or POST required for /api/search")
+			return
+		}
+		// Unauthenticated /api/search strictly restricts results to public L0 documents
+		q.AllowedLayers = []string{string(domain.LayerL0OpenStatic)}
+		res, err := deps.SearchUC.Search(r.Context(), q)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(res)
 	})
 
 	// 4. REST API: POST /api/query (canonical) & POST /api/sql (deprecated alias; GET rejected)

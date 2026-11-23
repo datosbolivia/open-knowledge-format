@@ -25,6 +25,7 @@ func W3CStandardNamespaces() map[string]string {
 		"dpv":     "https://w3id.org/dpv#",
 		"dqv":     "http://www.w3.org/ns/dqv#",
 		"qudt":    "http://qudt.org/schema/qudt/",
+		"owl":     "http://www.w3.org/2002/07/owl#",
 		"schema":  "https://schema.org/",
 		"spdx":    "http://spdx.org/rdf/terms#",
 	}

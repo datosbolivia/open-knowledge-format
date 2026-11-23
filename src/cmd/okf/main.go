@@ -23,7 +23,7 @@ import (
 	"github.com/datosbolivia/open-knowledge-format/src/usecases"
 )
 
-const version = "0.3.0"
+var version = "0.4.0"
 
 func printUsage() {
 	fmt.Fprintf(os.Stderr, "Open Knowledge Format (OKF/ODKF) Engine & CLI - v%s\n"+

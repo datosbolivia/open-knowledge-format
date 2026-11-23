@@ -12,6 +12,7 @@
     "dpv": "https://w3id.org/dpv#",
     "dqv": "http://www.w3.org/ns/dqv#",
     "qudt": "http://qudt.org/schema/qudt/",
+    "owl": "http://www.w3.org/2002/07/owl#",
     "schema": "https://schema.org/",
     "spdx": "http://spdx.org/rdf/terms#",
 
@@ -23,7 +24,7 @@
     "license": "dcterms:license",
     "tags": "dcat:keyword",
     "skos_concepts": "dcat:theme",
-    "contracts": "dcat:conformsTo",
+    "contracts": "dcterms:conformsTo",
     "sources": "prov:wasDerivedFrom",
     "generated": "prov:qualifiedGeneration",
     "verified": "prov:wasAttributedTo",

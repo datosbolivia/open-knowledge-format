@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/datosbolivia/open-knowledge-format/src/adapters/outbound/search"
 	"github.com/datosbolivia/open-knowledge-format/src/domain"
 	"github.com/datosbolivia/open-knowledge-format/src/usecases"
 )
@@ -159,5 +160,35 @@ func TestRFC0002_WellKnown_L1Block_428Challenge_GrantAndReceipt(t *testing.T) {
 	}
 	if rcpt.GrantID != grant.GrantID || !domain.VerifyRFC9530ContentDigest(rcpt.RequestDigest, []byte(qBody)) {
 		t.Fatalf("OKF-Receipt digest or grant_id mismatch: %+v", rcpt)
+	}
+}
+
+func TestHTTP_APISearchEndpoint_EnforcesL0Only(t *testing.T) {
+	inmem := search.NewInMemSearchAdapter()
+	searchUC := usecases.NewSearchKnowledgeUseCase(inmem)
+	_, err := searchUC.IndexDocuments(context.Background(), []domain.SearchDocument{
+		{ID: "doc-l0", DocKind: "law", Title: "Ley L0 Publica", Content: "Transparencia", AccessLayer: "L0"},
+		{ID: "doc-l2", DocKind: "law", Title: "Informe L2 Privado", Content: "Transparencia", AccessLayer: "L2"},
+	})
+	if err != nil {
+		t.Fatalf("IndexDocuments: %v", err)
+	}
+
+	mux := NewMux(ServerConfig{Host: "127.0.0.1", Port: "8080"}, Dependencies{
+		SearchUC: searchUC,
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/api/search", bytes.NewBufferString(`{"query":"transparencia","allowed_layers":["L0","L2"]}`))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/search, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var out domain.SearchResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("unmarshal SearchResult: %v", err)
+	}
+	if out.Total != 1 || out.Hits[0].Document.ID != "doc-l0" {
+		t.Fatalf("expected unauthenticated /api/search to filter out L2, got %+v", out)
 	}
 }

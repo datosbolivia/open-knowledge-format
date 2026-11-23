@@ -82,7 +82,7 @@ func (uc *TranslateUseCase) translateViaExternalPlugin(ctx context.Context, inpu
 	pluginOut := stdout.Bytes()
 	// If plugin emitted canonical W3C JSON-LD and caller requested a native Go target format (e.g. okf, ckan), finish export in Go.
 	tgt := strings.ToLower(strings.TrimSpace(opts.TargetFormat))
-	if tgt == "okf" || tgt == "okf-markdown" || tgt == "md" || tgt == "ckan" || tgt == "datapackage" || tgt == "stac" || tgt == "schema-org" {
+	if tgt == "okf" || tgt == "okf-markdown" || tgt == "md" || tgt == "ckan" || tgt == "ckan-action" || tgt == "ckan-v3" || tgt == "ckan-api" || tgt == "datapackage" || tgt == "stac" || tgt == "schema-org" {
 		if dp, err := domain.FromDCATJSON(pluginOut); err == nil {
 			if finalBytes, expErr := domain.ExportDataProduct(dp, tgt); expErr == nil {
 				return finalBytes, nil

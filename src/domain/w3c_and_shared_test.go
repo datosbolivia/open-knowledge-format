@@ -59,6 +59,78 @@ func TestBijectiveTranslation_CKAN_OKF_DCAT_RoundTrip(t *testing.T) {
 	}
 }
 
+func TestBijectiveTranslation_CKANActionAPIv3_RoundTrip(t *testing.T) {
+	ckanActionInput := `{
+		"name": "pge-ejecucion-2026",
+		"title": "Ejecución Presupuestaria PGE 2026",
+		"notes": "Ejecución mensual por entidad y objeto del gasto",
+		"license_id": "CC-BY-4.0",
+		"private": true,
+		"organization_id": "mefp-dgp",
+		"tags": [{"name": "presupuesto"}, {"name": "mefp"}],
+		"resources": [
+			{"name": "ejecucion", "url": "https://datos.economiayfinanzas.gob.bo/pge.parquet", "format": "PARQUET", "size": 1024}
+		],
+		"extras": [
+			{"key": "okf:policy", "value": "zero_microdata"},
+			{"key": "unidad_ejecutora", "value": "MEFP"}
+		]
+	}`
+
+	okfMD, err := TranslateManifestBytes([]byte(ckanActionInput), "ckan-action", "okf", "pge-ejecucion-2026")
+	if err != nil {
+		t.Fatalf("ckan-action -> okf failed: %v", err)
+	}
+	if !strings.Contains(string(okfMD), "zero_microdata") || !strings.Contains(string(okfMD), "unidad_ejecutora: MEFP") {
+		t.Fatalf("expected okf:policy and CKAN extra preserved in OKF markdown:\n%s", string(okfMD))
+	}
+
+	dcatJSON, err := TranslateManifestBytes(okfMD, "okf", "dcat", "pge-ejecucion-2026")
+	if err != nil {
+		t.Fatalf("okf -> dcat failed: %v", err)
+	}
+	if strings.Contains(string(dcatJSON), "dcat.jsonld") {
+		t.Fatalf("DCAT output must not reference dead external dcat.jsonld URL:\n%s", string(dcatJSON))
+	}
+	var dcatMap map[string]interface{}
+	if err := json.Unmarshal(dcatJSON, &dcatMap); err != nil {
+		t.Fatalf("invalid DCAT JSON: %v", err)
+	}
+	if _, isMap := dcatMap["@context"].(map[string]interface{}); !isMap {
+		t.Fatalf("expected self-contained inline @context map, got: %T", dcatMap["@context"])
+	}
+
+	ckanRoundTrip, err := TranslateManifestBytes(dcatJSON, "dcat", "ckan-action", "pge-ejecucion-2026")
+	if err != nil {
+		t.Fatalf("dcat -> ckan-action roundtrip failed: %v", err)
+	}
+	var outMap map[string]interface{}
+	if err := json.Unmarshal(ckanRoundTrip, &outMap); err != nil {
+		t.Fatalf("invalid roundtrip CKAN Action JSON: %v", err)
+	}
+	if outMap["organization_id"] != "mefp-dgp" || outMap["private"] != true || outMap["license_id"] != "CC-BY-4.0" {
+		t.Fatalf("lost root CKAN Action fields during roundtrip: %v", outMap)
+	}
+	extrasList, ok := outMap["extras"].([]interface{})
+	if !ok {
+		t.Fatalf("expected CKAN Action extras array of {key,value}, got %T", outMap["extras"])
+	}
+	found := map[string]string{}
+	for _, item := range extrasList {
+		m, _ := item.(map[string]interface{})
+		if k, okK := m["key"].(string); okK {
+			vStr, okV := m["value"].(string)
+			if !okV {
+				t.Fatalf("CKAN Action extra '%s' value must be string, got %T", k, m["value"])
+			}
+			found[k] = vStr
+		}
+	}
+	if found["okf:policy"] != "zero_microdata" || found["unidad_ejecutora"] != "MEFP" {
+		t.Fatalf("expected okf:policy=zero_microdata and unidad_ejecutora=MEFP in extras[], got %v", found)
+	}
+}
+
 func TestBijectiveTranslation_STAC_And_W3CCURIEFrontmatter(t *testing.T) {
 	stacInput := `{
 		"stac_version": "1.0.0",
