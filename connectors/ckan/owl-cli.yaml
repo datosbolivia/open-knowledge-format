@@ -32,8 +32,29 @@ arguments:
     flag: --out
     type: string
     required: false
-    description: Directorio destino para exportar los bundles OKF v0.2
+    description: Directorio destino para exportar los bundles OKF v0.3/v0.4
+  - name: prefix
+    flag: --prefix
+    type: string
+    required: false
+    description: Prefijo opcional para el identificador slug del paquete exportado
+  - name: catalog_index
+    flag: --catalog-index
+    type: string
+    required: false
+    description: Ruta a knowledge/index.md para registrar automáticamente los nodos exportados
+  - name: category
+    flag: --category
+    type: string
+    required: false
+    default: Institucionales y Gubernamentales
+    description: Categoría destino dentro de catalog-index
+  - name: inventory
+    flag: --inventory
+    type: string
+    required: false
+    description: Ruta CSV para escribir inventario tabular de paquetes cosechados
 output:
   format: okf-bundle
   concept: okf:PackageManifest
-  description: Paquete OKF v0.2 con index.md y datapackage.yaml
+  description: Paquete OKF v0.3/v0.4 con index.md y datapackage.yaml

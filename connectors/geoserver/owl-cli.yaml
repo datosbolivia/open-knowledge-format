@@ -1,0 +1,105 @@
+binary: python3
+subcommand: connectors/geoserver/read_geoserver.py
+arguments:
+  - name: url
+    flag: --url
+    type: string
+    required: true
+    concept: wd:Q1503516
+    description: URL base de GeoServer o endpoint OGC (ej. https://geobolivia.presidencia.gob.bo/geoserver)
+  - name: workspace
+    flag: --workspace
+    type: string
+    required: false
+    description: Workspace específico de GeoServer a consultar
+  - name: layer
+    flag: --layer
+    type: string
+    required: false
+    description: Nombre exacto de una capa (ej. workspace:capa)
+  - name: query
+    flag: --query
+    type: string
+    required: false
+    description: Filtro textual por título, nombre, resumen o palabras clave
+  - name: protocols
+    flag: --protocols
+    type: string
+    required: false
+    default: auto
+    description: Protocolos OGC a consultar (auto o lista wfs,wms,wcs,ogc-api)
+  - name: formats
+    flag: --formats
+    type: string
+    required: false
+    default: geojson,csv,gpkg,shp,kml,gml,geoparquet,geotiff,wms-png
+    description: Formatos de descarga/servicio a emitir en datapackage.yaml
+  - name: limit
+    flag: --limit
+    type: integer
+    required: false
+    default: 20
+    description: Límite máximo de capas a cosechar (0 para sin límite)
+  - name: token
+    flag: --token
+    type: string
+    required: false
+    description: Bearer Token para instancias GeoServer protegidas
+  - name: user
+    flag: --user
+    type: string
+    required: false
+    description: Usuario HTTP Basic Auth
+  - name: password
+    flag: --password
+    type: string
+    required: false
+    description: Contraseña HTTP Basic Auth
+  - name: auth_required
+    flag: --auth-required
+    type: boolean
+    required: false
+    default: false
+    description: Fuerza política fail-closed (access_layer L2, policy deny)
+  - name: out
+    flag: --out
+    type: string
+    required: false
+    description: Directorio destino para exportar bundles OKF v0.3/v0.4
+  - name: prefix
+    flag: --prefix
+    type: string
+    required: false
+    description: Prefijo opcional para el identificador slug de cada capa
+  - name: catalog_index
+    flag: --catalog-index
+    type: string
+    required: false
+    description: Ruta a knowledge/index.md para registrar automáticamente los nodos cosechados
+  - name: category
+    flag: --category
+    type: string
+    required: false
+    default: Clima, Medio Ambiente y Geociencias
+    description: Sección/categoría destino dentro de catalog-index
+  - name: inventory
+    flag: --inventory
+    type: string
+    required: false
+    description: Ruta CSV para exportar inventario consolidado de capas cosechadas
+  - name: skip_describe
+    flag: --skip-describe
+    type: boolean
+    required: false
+    default: false
+    description: Omite llamadas WFS DescribeFeatureType para cosecha rápida
+  - name: timeout
+    flag: --timeout
+    type: integer
+    required: false
+    default: 20
+    description: Timeout HTTP en segundos por petición
+output:
+  format: okf-bundle
+  concept: okf:PackageManifest
+  description: Paquete geoespacial OKF v0.3/v0.4 con index.md YAML-LD y datapackage.yaml multi-formato
