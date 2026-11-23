@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/datosbolivia/open-knowledge-format/src/adapters/outbound/search"
 	"github.com/datosbolivia/open-knowledge-format/src/domain"
@@ -53,14 +54,22 @@ func TestRFC0002_WellKnown_L1Block_428Challenge_GrantAndReceipt(t *testing.T) {
 	if err := json.Unmarshal(wkRec.Body.Bytes(), &wk); err != nil {
 		t.Fatalf("unmarshal well-known: %v", err)
 	}
-	if wk["schema_version"] != "0.4.0" {
-		t.Fatalf("expected schema_version 0.4.0, got %v", wk["schema_version"])
+	if wk["schema_version"] != "0.4.1" {
+		t.Fatalf("expected schema_version 0.4.1, got %v", wk["schema_version"])
 	}
 	if wk["@context"] != domain.OKFLocalContextPath || wk["context_urn"] != domain.OKFImplicitContextURI {
 		t.Fatalf("unexpected well-known @context/context_urn: %v / %v", wk["@context"], wk["context_urn"])
 	}
+	authMap, _ := wk["auth"].(map[string]interface{})
+	if authMap == nil || authMap["type"] != "layered" {
+		t.Fatalf("expected auth.type == layered, got %v", wk["auth"])
+	}
+	endpointsMap, _ := wk["endpoints"].(map[string]interface{})
+	if endpointsMap == nil || endpointsMap["attest"] != "/api/attest" {
+		t.Fatalf("expected endpoints.attest == /api/attest, got %v", wk["endpoints"])
+	}
 
-	// 1b. Node-local /.well-known/okf-context.jsonld returns 200 application/ld+json with urn:okf:ns:v0.3#
+	// 1b. Node-local /.well-known/okf-context.jsonld returns 200 application/ld+json with urn:okf:ns:v0.4#
 	ctxReq := httptest.NewRequest(http.MethodGet, domain.OKFLocalContextPath, nil)
 	ctxRec := httptest.NewRecorder()
 	mux.ServeHTTP(ctxRec, ctxReq)
@@ -68,8 +77,16 @@ func TestRFC0002_WellKnown_L1Block_428Challenge_GrantAndReceipt(t *testing.T) {
 		t.Fatalf("expected 200 on /.well-known/okf-context.jsonld, got %d", ctxRec.Code)
 	}
 	var ctxDoc map[string]map[string]interface{}
-	if err := json.Unmarshal(ctxRec.Body.Bytes(), &ctxDoc); err != nil || ctxDoc["@context"]["@vocab"] != "urn:okf:ns:v0.3#" {
+	if err := json.Unmarshal(ctxRec.Body.Bytes(), &ctxDoc); err != nil || ctxDoc["@context"]["@vocab"] != "urn:okf:ns:v0.4#" {
 		t.Fatalf("unexpected okf-context.jsonld body: %s", ctxRec.Body.String())
+	}
+
+	// 1c. POST /api/attest returns 501 L1_ATTEST_NOT_ENABLED
+	attReq := httptest.NewRequest(http.MethodPost, "/api/attest", bytes.NewBufferString(`{}`))
+	attRec := httptest.NewRecorder()
+	mux.ServeHTTP(attRec, attReq)
+	if attRec.Code != http.StatusNotImplemented {
+		t.Fatalf("expected 501 on /api/attest, got %d: %s", attRec.Code, attRec.Body.String())
 	}
 
 	// 2. OE8-L1-NO-RAW-SQL: POST /api/query targeting L1 must fail with 403 L1_RAW_SQL_PROHIBITED
@@ -133,15 +150,40 @@ func TestRFC0002_WellKnown_L1Block_428Challenge_GrantAndReceipt(t *testing.T) {
 	if err := json.Unmarshal(gRec.Body.Bytes(), &grant); err != nil {
 		t.Fatalf("unmarshal grant: %v", err)
 	}
+	if grant.CNFThumbprint != domain.ComputeEd25519JKT(pub) {
+		t.Fatalf("expected RFC 7638 cnf_jkt %s, got %s", domain.ComputeEd25519JKT(pub), grant.CNFThumbprint)
+	}
 
-	// 5. Execute L2 POST /api/query with X-OKF-Grant-ID -> 200 OK + signed verifiable OKF-Receipt
+	// 4b. Replaying same server challenge nonce on /okf/v1/grants MUST be rejected (401)
+	gReplayReq := httptest.NewRequest(http.MethodPost, "/okf/v1/grants", bytes.NewReader(grantBody))
+	gReplayRec := httptest.NewRecorder()
+	mux.ServeHTTP(gReplayRec, gReplayReq)
+	if gReplayRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on replayed adhesion nonce, got %d: %s", gReplayRec.Code, gReplayRec.Body.String())
+	}
+
+	// 5a. Bare X-OKF-Grant-ID bearer token MUST be rejected on L2 (401)
 	qBody := `{"sql":"SELECT COUNT(*) FROM t","access_layer":"L2","resource_uri":"okf://bo/censo/personas"}`
-	qReq := httptest.NewRequest(http.MethodPost, "/api/query", bytes.NewBufferString(qBody))
-	qReq.Header.Set("X-OKF-Grant-ID", grant.GrantID)
+	bareReq := httptest.NewRequest(http.MethodPost, "http://example.com/api/query", bytes.NewBufferString(qBody))
+	bareReq.Header.Set("X-OKF-Grant-ID", grant.GrantID)
+	bareRec := httptest.NewRecorder()
+	mux.ServeHTTP(bareRec, bareReq)
+	if bareRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 rejecting bare X-OKF-Grant-ID on L2, got %d: %s", bareRec.Code, bareRec.Body.String())
+	}
+
+	// 5b. Execute L2 POST /api/query with RFC 9449 DPoP JWT + RFC 9530 Content-Digest -> 200 OK + OKF-Receipt
+	dpopJWT := signTestDPoPJWT(t, pub, priv, http.MethodPost, "http://example.com/api/query", grant.GrantID, "jti-once-1")
+	contentDigest := domain.ComputeRFC9530ContentDigest([]byte(qBody))
+
+	qReq := httptest.NewRequest(http.MethodPost, "http://example.com/api/query", bytes.NewBufferString(qBody))
+	qReq.Header.Set("Authorization", "DPoP "+grant.GrantID)
+	qReq.Header.Set("DPoP", dpopJWT)
+	qReq.Header.Set("Content-Digest", contentDigest)
 	qRec := httptest.NewRecorder()
 	mux.ServeHTTP(qRec, qReq)
 	if qRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK with valid grant, got %d: %s", qRec.Code, qRec.Body.String())
+		t.Fatalf("expected 200 OK with valid DPoP grant, got %d: %s", qRec.Code, qRec.Body.String())
 	}
 	rcptB64 := qRec.Header().Get("OKF-Receipt")
 	if rcptB64 == "" {
@@ -161,6 +203,86 @@ func TestRFC0002_WellKnown_L1Block_428Challenge_GrantAndReceipt(t *testing.T) {
 	if rcpt.GrantID != grant.GrantID || !domain.VerifyRFC9530ContentDigest(rcpt.RequestDigest, []byte(qBody)) {
 		t.Fatalf("OKF-Receipt digest or grant_id mismatch: %+v", rcpt)
 	}
+
+	// 5c. Replaying same DPoP jti MUST be rejected (401)
+	replayReq := httptest.NewRequest(http.MethodPost, "http://example.com/api/query", bytes.NewBufferString(qBody))
+	replayReq.Header.Set("Authorization", "DPoP "+grant.GrantID)
+	replayReq.Header.Set("DPoP", dpopJWT)
+	replayReq.Header.Set("Content-Digest", contentDigest)
+	replayRec := httptest.NewRecorder()
+	mux.ServeHTTP(replayRec, replayReq)
+	if replayRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on replayed DPoP jti, got %d: %s", replayRec.Code, replayRec.Body.String())
+	}
+
+	// 6. MCP 2025-03-26 session lifecycle (initialize -> Mcp-Session-Id, ping -> {}, DELETE -> 204, bad Origin -> 403)
+	initBody := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"experimental":{"okf":{"context_isolation":true}}}}}`
+	initReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(initBody))
+	initRec := httptest.NewRecorder()
+	mux.ServeHTTP(initRec, initReq)
+	if initRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on MCP initialize, got %d", initRec.Code)
+	}
+	sessID := initRec.Header().Get("Mcp-Session-Id")
+	if sessID == "" {
+		t.Fatalf("expected Mcp-Session-Id response header on MCP initialize")
+	}
+	var initResp map[string]interface{}
+	_ = json.Unmarshal(initRec.Body.Bytes(), &initResp)
+	resMap, _ := initResp["result"].(map[string]interface{})
+	if resMap["protocolVersion"] != "2025-03-26" {
+		t.Fatalf("expected protocolVersion 2025-03-26, got %v", resMap["protocolVersion"])
+	}
+
+	pingReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":2,"method":"ping"}`))
+	pingReq.Header.Set("Mcp-Session-Id", sessID)
+	pingRec := httptest.NewRecorder()
+	mux.ServeHTTP(pingRec, pingReq)
+	var pingResp map[string]interface{}
+	_ = json.Unmarshal(pingRec.Body.Bytes(), &pingResp)
+	if pingMap, ok := pingResp["result"].(map[string]interface{}); !ok || len(pingMap) != 0 {
+		t.Fatalf("expected empty object {} for MCP ping result, got %#v", pingResp["result"])
+	}
+
+	badOriginReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":3,"method":"ping"}`))
+	badOriginReq.Header.Set("Origin", "https://evil.example")
+	badOriginRec := httptest.NewRecorder()
+	mux.ServeHTTP(badOriginRec, badOriginReq)
+	if badOriginRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for untrusted MCP Origin, got %d", badOriginRec.Code)
+	}
+
+	delReq := httptest.NewRequest(http.MethodDelete, "/mcp", nil)
+	delReq.Header.Set("Mcp-Session-Id", sessID)
+	delRec := httptest.NewRecorder()
+	mux.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 on DELETE /mcp, got %d", delRec.Code)
+	}
+}
+
+func signTestDPoPJWT(t *testing.T, pub ed25519.PublicKey, priv ed25519.PrivateKey, method, htu, accessToken, jti string) string {
+	t.Helper()
+	hdrJSON, _ := json.Marshal(map[string]interface{}{
+		"typ": "dpop+jwt",
+		"alg": "EdDSA",
+		"jwk": map[string]interface{}{
+			"kty": "OKP",
+			"crv": "Ed25519",
+			"x":   base64.RawURLEncoding.EncodeToString(pub),
+		},
+	})
+	tokSum := sha256.Sum256([]byte(accessToken))
+	payloadJSON, _ := json.Marshal(map[string]interface{}{
+		"jti": jti,
+		"htm": method,
+		"htu": htu,
+		"iat": time.Now().UTC().Unix(),
+		"ath": base64.RawURLEncoding.EncodeToString(tokSum[:]),
+	})
+	signingInput := base64.RawURLEncoding.EncodeToString(hdrJSON) + "." + base64.RawURLEncoding.EncodeToString(payloadJSON)
+	sig := ed25519.Sign(priv, []byte(signingInput))
+	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
 
 func TestHTTP_APISearchEndpoint_EnforcesL0Only(t *testing.T) {

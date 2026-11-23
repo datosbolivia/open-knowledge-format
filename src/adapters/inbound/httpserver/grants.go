@@ -1,41 +1,51 @@
 package httpserver
 
 import (
+	"context"
+	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/datosbolivia/open-knowledge-format/src/adapters/outbound/storage"
 	"github.com/datosbolivia/open-knowledge-format/src/domain"
+	"github.com/datosbolivia/open-knowledge-format/src/ports/outbound"
 )
 
-// grantRegistry manages short-lived RFC-0002 PolicyGrants and hash-chained bilateral OKF-Receipts.
+var errDPoPUnauthorized = errors.New("DPoP proof-of-possession required")
+
+// grantRegistry manages RFC-0002 PolicyGrants, nonce consumption, DPoP JTI replay
+// guards, Custodian ACLs, and hash-chained bilateral OKF-Receipts via GovernanceStorePort.
 type grantRegistry struct {
-	mu              sync.Mutex
-	grants          map[string]*domain.PolicyGrant
-	nodePriv        ed25519.PrivateKey
-	prevReceiptHash string
-	seq             uint64
+	store        outbound.GovernanceStorePort
+	acl          outbound.CustodianACLPort
+	oversightPub *ecdh.PublicKey
 }
 
-func newGrantRegistry() *grantRegistry {
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		// Deterministic fallback only if crypto/rand fails catastrophically
-		seed := sha256.Sum256([]byte("okf-ephemeral-node-key"))
-		priv = ed25519.NewKeyFromSeed(seed[:])
+func newGrantRegistry(
+	store outbound.GovernanceStorePort,
+	acl outbound.CustodianACLPort,
+	oversightPub *ecdh.PublicKey,
+) *grantRegistry {
+	if store == nil {
+		s, err := storage.NewFileGovernanceStore("")
+		if err != nil {
+			panic(fmt.Sprintf("failed initializing in-memory governance store: %v", err))
+		}
+		store = s
 	}
 	return &grantRegistry{
-		grants:          make(map[string]*domain.PolicyGrant),
-		nodePriv:        priv,
-		prevReceiptHash: "genesis",
+		store:        store,
+		acl:          acl,
+		oversightPub: oversightPub,
 	}
 }
 
@@ -45,14 +55,26 @@ func randomHexID(prefix string, nBytes int) string {
 	return prefix + hex.EncodeToString(b)
 }
 
-func (g *grantRegistry) issueGrant(req struct {
-	SubjectID       string                       `json:"subject_id"`
-	SubjectPubKey   string                       `json:"subject_public_key"`
-	LoA             domain.LoA                   `json:"loa"`
-	AccessLayer     domain.AccessLayer           `json:"access_layer"`
-	Adhesion        domain.PolicyAdhesionPayload `json:"adhesion"`
-	SignatureHex    string                       `json:"signature"`
-	MaxQueries      int                          `json:"max_queries"`
+func requestEffectiveHTU(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	host := strings.TrimSpace(r.Host)
+	if host == "" {
+		host = "localhost"
+	}
+	return scheme + "://" + host + r.URL.EscapedPath()
+}
+
+func (g *grantRegistry) issueGrant(ctx context.Context, req struct {
+	SubjectID     string                       `json:"subject_id"`
+	SubjectPubKey string                       `json:"subject_public_key"`
+	LoA           domain.LoA                   `json:"loa"`
+	AccessLayer   domain.AccessLayer           `json:"access_layer"`
+	Adhesion      domain.PolicyAdhesionPayload `json:"adhesion"`
+	SignatureHex  string                       `json:"signature"`
+	MaxQueries    int                          `json:"max_queries"`
 }) (*domain.PolicyGrant, error) {
 	layer, err := domain.ParseAccessLayer(string(req.AccessLayer))
 	if err != nil {
@@ -89,6 +111,11 @@ func (g *grantRegistry) issueGrant(req struct {
 		return nil, fmt.Errorf("invalid cryptographic signature over PolicyAdhesionPayload")
 	}
 
+	now := time.Now().UTC()
+	if err := g.store.ConsumeNonce(ctx, req.Adhesion.Nonce, req.Adhesion.ResourceURI, req.Adhesion.PolicyJCSSHA256, now); err != nil {
+		return nil, err
+	}
+
 	loa := req.LoA
 	if loa == "" {
 		loa = domain.LoA1Attributed
@@ -96,6 +123,16 @@ func (g *grantRegistry) issueGrant(req struct {
 	reqLoA := domain.RequiredLoAForLayer(layer)
 	if !domain.MeetsLoA(loa, reqLoA) {
 		return nil, fmt.Errorf("%w: layer %s requires %s, got %s", domain.ErrInsufficientLoA, layer, reqLoA, loa)
+	}
+
+	if g.acl != nil {
+		_, allowed, aclErr := g.acl.Authorize(ctx, req.SubjectID, req.Adhesion.ResourceURI, layer)
+		if aclErr != nil {
+			return nil, fmt.Errorf("%w: custodian ACL lookup failed: %v", domain.ErrCustodianACLDenied, aclErr)
+		}
+		if !allowed {
+			return nil, fmt.Errorf("%w: subject %q is not authorized for %s", domain.ErrCustodianACLDenied, req.SubjectID, layer)
+		}
 	}
 
 	maxQ := req.MaxQueries
@@ -106,9 +143,12 @@ func (g *grantRegistry) issueGrant(req struct {
 	if ephHex == "" {
 		ephHex = strings.TrimSpace(req.SubjectPubKey)
 	}
-	jktSum := sha256.Sum256([]byte(ephHex))
+	ephBytes, err := hex.DecodeString(ephHex)
+	if err != nil || len(ephBytes) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("ephemeral_pub_hex must be a valid 64-char hex Ed25519 public key")
+	}
+	jkt := domain.ComputeEd25519JKT(ed25519.PublicKey(ephBytes))
 
-	now := time.Now().UTC()
 	grant := &domain.PolicyGrant{
 		GrantID:         randomHexID("grt_", 12),
 		SubjectID:       strings.TrimSpace(req.SubjectID),
@@ -118,68 +158,120 @@ func (g *grantRegistry) issueGrant(req struct {
 		PolicyJCSSHA256: req.Adhesion.PolicyJCSSHA256,
 		DPVPurpose:      req.Adhesion.DPVPurpose,
 		EphemeralPubHex: ephHex,
-		CNFThumbprint:   base64.RawURLEncoding.EncodeToString(jktSum[:]),
+		CNFThumbprint:   jkt,
 		MaxQueries:      maxQ,
 		UsedQueries:     0,
 		IssuedAt:        now,
 		ExpiresAt:       now.Add(30 * time.Minute),
 	}
 
-	g.mu.Lock()
-	g.grants[grant.GrantID] = grant
-	g.mu.Unlock()
+	if err := g.store.SaveGrant(ctx, grant); err != nil {
+		return nil, err
+	}
 	return grant, nil
 }
 
-func (g *grantRegistry) consumeGrant(grantID string, requiredLayer domain.AccessLayer) (*domain.PolicyGrant, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	grant, ok := g.grants[strings.TrimSpace(grantID)]
-	if !ok || grant == nil || grant.Revoked {
+func (g *grantRegistry) verifyDPoPAndConsumeGrant(
+	ctx context.Context,
+	r *http.Request,
+	rawBody []byte,
+	requiredLayer domain.AccessLayer,
+	resourceURI string,
+) (*domain.PolicyGrant, error) {
+	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+	if authHeader == "" {
+		if strings.TrimSpace(r.Header.Get("X-OKF-Grant-ID")) != "" {
+			return nil, fmt.Errorf("%w: bare X-OKF-Grant-ID bearer token rejected on %s; send Authorization: DPoP <grant_id>", errDPoPUnauthorized, requiredLayer)
+		}
 		return nil, domain.ErrPolicyConsentRequired
 	}
-	if time.Now().UTC().After(grant.ExpiresAt) {
+	if len(authHeader) < 6 || !strings.EqualFold(authHeader[:5], "dpop ") {
+		return nil, fmt.Errorf("%w: Authorization header must use the DPoP scheme", errDPoPUnauthorized)
+	}
+	grantID := strings.TrimSpace(authHeader[5:])
+	if grantID == "" {
 		return nil, domain.ErrPolicyConsentRequired
 	}
-	if grant.UsedQueries >= grant.MaxQueries {
-		return nil, domain.ErrPolicyConsentRequired
+
+	digestHeader := strings.TrimSpace(r.Header.Get("Content-Digest"))
+	if digestHeader == "" || !domain.VerifyRFC9530ContentDigest(digestHeader, rawBody) {
+		return nil, fmt.Errorf("%w: missing or mismatched RFC 9530 Content-Digest header", errDPoPUnauthorized)
 	}
-	if !domain.MeetsLoA(grant.LoA, domain.RequiredLoAForLayer(requiredLayer)) {
-		return nil, domain.ErrInsufficientLoA
+
+	dpopHeader := strings.TrimSpace(r.Header.Get("DPoP"))
+	if dpopHeader == "" {
+		return nil, fmt.Errorf("%w: missing DPoP proof JWT header", errDPoPUnauthorized)
 	}
-	grant.UsedQueries++
-	return grant, nil
+
+	grant, err := g.store.GetGrant(ctx, grantID)
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	jti, err := domain.VerifyDPoPProof(dpopHeader, r.Method, requestEffectiveHTU(r), grantID, grant.CNFThumbprint, now)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errDPoPUnauthorized, err)
+	}
+	if err := g.store.RecordDPoPJTI(ctx, jti, now.Add(2*time.Minute), now); err != nil {
+		return nil, fmt.Errorf("%w: %v", errDPoPUnauthorized, err)
+	}
+
+	return g.store.ConsumeGrant(ctx, grantID, requiredLayer, resourceURI, now)
 }
 
-func (g *grantRegistry) signReceiptHeader(grant *domain.PolicyGrant, reqBody, respBody []byte) (string, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.seq++
-	receipt, err := domain.SignOKFReceipt(domain.OKFReceipt{
-		ReceiptID:       fmt.Sprintf("rcpt_%06d", g.seq),
+func (g *grantRegistry) signReceiptHeader(ctx context.Context, grant *domain.PolicyGrant, reqBody, respBody []byte) (string, error) {
+	epochKey, err := g.store.GetOrCreateEpochKey(ctx)
+	if err != nil {
+		return "", err
+	}
+	actorPseudonym := domain.ComputeActorPseudonym(epochKey, grant.SubjectID)
+
+	var escrow *domain.AuditEscrowEnvelope
+	if g.oversightPub != nil {
+		evidence, _ := json.Marshal(map[string]string{
+			"subject_id":  grant.SubjectID,
+			"grant_id":    grant.GrantID,
+			"dpv_purpose": grant.DPVPurpose,
+			"loa":         string(grant.LoA),
+		})
+		if env, sErr := domain.SealAuditEscrow(evidence, g.oversightPub); sErr == nil {
+			escrow = env
+		}
+	}
+
+	signed, err := g.store.AppendReceiptAndEscrow(ctx, domain.OKFReceipt{
 		GrantID:         grant.GrantID,
 		PolicyJCSSHA256: grant.PolicyJCSSHA256,
 		RequestDigest:   domain.ComputeRFC9530ContentDigest(reqBody),
 		ResponseDigest:  domain.ComputeRFC9530ContentDigest(respBody),
-		PrevReceiptHash: g.prevReceiptHash,
-	}, g.nodePriv)
+	}, actorPseudonym, escrow)
 	if err != nil {
 		return "", err
 	}
-	raw, err := json.Marshal(receipt)
+
+	raw, err := json.Marshal(signed)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(raw)
-	g.prevReceiptHash = "sha256:" + hex.EncodeToString(sum[:])
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-func writePolicyConsentChallenge(w http.ResponseWriter, resourceURI string, layer domain.AccessLayer, policyHash string) {
+func (g *grantRegistry) writePolicyConsentChallenge(
+	ctx context.Context,
+	w http.ResponseWriter,
+	resourceURI string,
+	layer domain.AccessLayer,
+	policyHash string,
+) {
 	if policyHash == "" {
 		policyHash, _ = domain.ComputePolicyJCSHash(map[string]interface{}{"access_layer": string(layer)})
 	}
 	gov := domain.DefaultAuthGovernanceForLayer(layer)
+	expAt := time.Now().UTC().Add(10 * time.Minute)
+	nonce := randomHexID("nonce_", 16)
+	_ = g.store.SaveNonce(ctx, nonce, resourceURI, policyHash, expAt)
+
 	challenge := domain.PolicyConsentChallenge{
 		ErrorCode:          "POLICY_CONSENT_REQUIRED",
 		ResourceURI:        resourceURI,
@@ -189,8 +281,8 @@ func writePolicyConsentChallenge(w http.ResponseWriter, resourceURI string, laye
 		AllowedProviders:   gov.AllowedProviders,
 		PolicyJCSSHA256:    policyHash,
 		PolicySummary:      fmt.Sprintf("Access to %s resource requires signed PolicyGrant (%s).", layer, domain.RequiredLoAForLayer(layer)),
-		Nonce:              randomHexID("nonce_", 16),
-		ExpiresAt:          time.Now().UTC().Add(10 * time.Minute).Format(time.RFC3339),
+		Nonce:              nonce,
+		ExpiresAt:          expAt.Format(time.RFC3339),
 		GrantsEndpoint:     "/okf/v1/grants",
 	}
 	w.Header().Set("Content-Type", "application/json")

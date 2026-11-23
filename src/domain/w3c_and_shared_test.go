@@ -329,3 +329,21 @@ func TestValidator_OE6_OE7_And_READMEExemption(t *testing.T) {
 		t.Fatalf("expected bundle with README.md to validate cleanly, err=%v issues=%+v", err, bRep.Issues)
 	}
 }
+
+func TestEmbeddedContextV04_MatchesCanonicalNSFile(t *testing.T) {
+	nsBytes, err := os.ReadFile(filepath.Join("..", "..", "ns", "v0.4.jsonld"))
+	if err != nil {
+		t.Fatalf("read ns/v0.4.jsonld: %v", err)
+	}
+	if !bytes.Equal(EmbeddedContextV04, nsBytes) {
+		t.Fatalf("EmbeddedContextV04 diverged from ns/v0.4.jsonld")
+	}
+	var parsed map[string]interface{}
+	if err := json.Unmarshal(EmbeddedContextV04, &parsed); err != nil {
+		t.Fatalf("EmbeddedContextV04 invalid JSON: %v", err)
+	}
+	ctxMap, ok := parsed["@context"].(map[string]interface{})
+	if !ok || ctxMap["@vocab"] != "urn:okf:ns:v0.4#" {
+		t.Fatalf("unexpected EmbeddedContextV04 @vocab: %+v", parsed["@context"])
+	}
+}

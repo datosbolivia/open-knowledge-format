@@ -2,6 +2,7 @@ package usecases
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,14 +18,15 @@ import (
 )
 
 type RunParams struct {
-	ScriptPath string
-	Target     string
-	Args       []string
-	Env        map[string]string
-	BundleDir  string
-	ReportPath string
-	NoSync     bool
-	Params     map[string]string
+	ScriptPath     string
+	Target         string
+	Args           []string
+	Env            map[string]string
+	BundleDir      string
+	ReportPath     string
+	NoSync         bool
+	Params         map[string]string
+	TimeoutSeconds int
 }
 
 type RunExecutionResult struct {
@@ -105,8 +107,20 @@ func ExecuteScript(params RunParams) (*RunExecutionResult, error) {
 	execID := fmt.Sprintf("exec-%d", time.Now().UnixNano())
 	startedAt := time.Now().UTC()
 
-	cmd := exec.Command(cmdName, cmdArgs...)
-	cmdEnv := os.Environ()
+	timeoutSec := params.TimeoutSeconds
+	if timeoutSec <= 0 {
+		timeoutSec = 120
+	}
+	runCtx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec)*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(runCtx, cmdName, cmdArgs...)
+	cmdEnv := []string{}
+	for _, k := range []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP", "TERM"} {
+		if val := os.Getenv(k); val != "" {
+			cmdEnv = append(cmdEnv, k+"="+val)
+		}
+	}
 	if provPath != "" {
 		cmdEnv = append(cmdEnv, "OKF_PROVENANCE_OUT="+provPath)
 	}

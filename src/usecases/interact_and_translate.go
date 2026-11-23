@@ -18,9 +18,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/datosbolivia/open-knowledge-format/src/adapters/outbound/netguard"
 	"github.com/datosbolivia/open-knowledge-format/src/domain"
 	"github.com/datosbolivia/open-knowledge-format/src/ports/inbound"
 	"github.com/datosbolivia/open-knowledge-format/src/ports/outbound"
+	"gopkg.in/yaml.v3"
 )
 
 var (
@@ -102,7 +104,7 @@ type InteractUseCase struct {
 func NewInteractUseCase(reader outbound.UnifiedMetadataReaderPort) *InteractUseCase {
 	return &InteractUseCase{
 		reader:     reader,
-		httpClient: &http.Client{Timeout: 30 * time.Second},
+		httpClient: netguard.NewSafeHTTPClient(30 * time.Second),
 	}
 }
 
@@ -152,12 +154,16 @@ func (uc *InteractUseCase) ExecuteContract(ctx context.Context, req inbound.Cont
 		return nil, fmt.Errorf("%w: %s", domain.ErrPolicyViolation, decision.Reason)
 	}
 
+	contractBase := dp.ID
+	if _, statErr := os.Stat(req.Target); statErr == nil {
+		contractBase = req.Target
+	}
 	cType := strings.ToLower(strings.TrimSpace(contract.Type))
 	switch cType {
 	case "okf-cli", "owl-cli", "cli_tool":
-		return uc.executeCLIContract(ctx, dp.ID, contract, action, req.Params)
+		return uc.executeCLIContract(ctx, contractBase, contract, action, req.Params)
 	case "openapi", "http", "sparql":
-		return uc.executeHTTPContract(ctx, contract, action, req.Params)
+		return uc.executeHTTPContract(ctx, contractBase, contract, action, req.Params)
 	default:
 		return nil, fmt.Errorf("%w: contract type '%s' is not directly executable", ErrContractNotFound, contract.Type)
 	}
@@ -288,10 +294,65 @@ func (uc *InteractUseCase) executeCLIContract(
 		defer os.Remove(provPath)
 	}
 
-	cmd := exec.CommandContext(ctx, resolvedBin, argv...)
-	if provPath != "" {
-		cmd.Env = append(os.Environ(), "OKF_PROVENANCE_OUT="+provPath)
+	timeout := 60 * time.Second
+	if contract.TimeoutSeconds > 0 {
+		timeout = time.Duration(contract.TimeoutSeconds) * time.Second
 	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(runCtx, resolvedBin, argv...)
+	if wd := strings.TrimSpace(contract.Workdir); wd != "" {
+		baseDir := nodePath
+		if fi, err := os.Stat(baseDir); err == nil && !fi.IsDir() {
+			baseDir = filepath.Dir(baseDir)
+		}
+		bundleRoot := domain.ResolveBundleRoot(baseDir)
+		candWD := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(wd)))
+		if !domain.IsPathWithinRoot(bundleRoot, candWD) {
+			return nil, fmt.Errorf("OE7-PATH-TRAVERSAL: contract workdir '%s' escapes bundle root", wd)
+		}
+		cmd.Dir = candWD
+	}
+
+	cleanEnv := []string{}
+	for _, baseKey := range []string{"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP"} {
+		if val := os.Getenv(baseKey); val != "" {
+			cleanEnv = append(cleanEnv, baseKey+"="+val)
+		}
+	}
+	if provPath != "" {
+		cleanEnv = append(cleanEnv, "OKF_PROVENANCE_OUT="+provPath)
+	}
+	for _, allowKey := range contract.EnvAllowlist {
+		k := strings.TrimSpace(allowKey)
+		if k == "" {
+			continue
+		}
+		upper := strings.ToUpper(k)
+		if strings.HasPrefix(upper, "OKF_") || strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "DYLD_") {
+			continue
+		}
+		if val := os.Getenv(k); val != "" {
+			cleanEnv = append(cleanEnv, k+"="+val)
+		}
+	}
+	if secRef := contract.SecretRef; len(secRef) > 0 {
+		for envName, spec := range secRef {
+			cleanKey := strings.TrimSpace(envName)
+			if cleanKey == "" {
+				continue
+			}
+			upper := strings.ToUpper(cleanKey)
+			if strings.HasPrefix(upper, "OKF_") || strings.HasPrefix(upper, "LD_") || strings.HasPrefix(upper, "DYLD_") {
+				continue
+			}
+			if secVal := resolveSecretRefValue(spec); secVal != "" {
+				cleanEnv = append(cleanEnv, cleanKey+"="+secVal)
+			}
+		}
+	}
+	cmd.Env = cleanEnv
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -347,17 +408,118 @@ func (uc *InteractUseCase) executeCLIContract(
 	}, nil
 }
 
+func resolveSecretRefValue(spec string) string {
+	trimmed := strings.TrimSpace(spec)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToLower(trimmed), "env:") {
+		trimmed = strings.TrimSpace(trimmed[4:])
+	}
+	if trimmed == "" {
+		return ""
+	}
+	return os.Getenv(trimmed)
+}
+
+func resolveLocalOpenAPIContract(nodePath string, contract domain.Contract) (endpoint string, method string, err error) {
+	baseDir := nodePath
+	if fi, statErr := os.Stat(baseDir); statErr == nil && !fi.IsDir() {
+		baseDir = filepath.Dir(baseDir)
+	}
+	bundleRoot := domain.ResolveBundleRoot(baseDir)
+	cand := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(strings.TrimSpace(contract.Path))))
+	if !domain.IsPathWithinRoot(bundleRoot, cand) {
+		return "", "", fmt.Errorf("OE7-PATH-TRAVERSAL: local OpenAPI spec '%s' escapes bundle root", contract.Path)
+	}
+	rawSpec, readErr := os.ReadFile(cand)
+	if readErr != nil {
+		return "", "", fmt.Errorf("failed reading local OpenAPI spec '%s': %w", contract.Path, readErr)
+	}
+	var spec map[string]interface{}
+	if uErr := yaml.Unmarshal(rawSpec, &spec); uErr != nil {
+		return "", "", fmt.Errorf("failed parsing local OpenAPI spec '%s': %w", contract.Path, uErr)
+	}
+	var serverURL string
+	if servers, ok := spec["servers"].([]interface{}); ok && len(servers) > 0 {
+		if first, ok := servers[0].(map[string]interface{}); ok {
+			if u, ok := first["url"].(string); ok {
+				serverURL = strings.TrimRight(strings.TrimSpace(u), "/")
+			}
+		}
+	}
+	if serverURL == "" {
+		return "", "", fmt.Errorf("local OpenAPI spec '%s' is missing servers[0].url", contract.Path)
+	}
+	opPath := ""
+	opMethod := ""
+	if paths, ok := spec["paths"].(map[string]interface{}); ok {
+		for p, rawOps := range paths {
+			opsMap, ok := rawOps.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			for m, rawOp := range opsMap {
+				opMap, ok := rawOp.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				if opID, _ := opMap["operationId"].(string); contract.OperationID != "" && strings.EqualFold(opID, contract.OperationID) {
+					opPath = p
+					opMethod = strings.ToUpper(m)
+					break
+				}
+				if opPath == "" && contract.OperationID == "" {
+					opPath = p
+					opMethod = strings.ToUpper(m)
+				}
+			}
+			if opPath != "" && contract.OperationID != "" {
+				break
+			}
+		}
+	}
+	return serverURL + opPath, opMethod, nil
+}
+
+func escapeContractTemplateValue(val string, isJSONBody bool) string {
+	if !isJSONBody {
+		return val
+	}
+	b, err := json.Marshal(val)
+	if err != nil || len(b) < 2 {
+		return val
+	}
+	return string(b[1 : len(b)-1])
+}
+
 func (uc *InteractUseCase) executeHTTPContract(
 	ctx context.Context,
+	nodePath string,
 	contract domain.Contract,
 	action string,
 	params map[string]string,
 ) (*inbound.ContractExecutionResult, error) {
 	endpoint := strings.TrimSpace(contract.Ref)
+	method := strings.ToUpper(strings.TrimSpace(contract.Method))
 	if endpoint == "" {
-		endpoint = strings.TrimSpace(contract.Path)
+		localPath := strings.TrimSpace(contract.Path)
+		lowerPath := strings.ToLower(localPath)
+		if localPath != "" && !strings.HasPrefix(lowerPath, "http://") && !strings.HasPrefix(lowerPath, "https://") &&
+			(strings.HasSuffix(lowerPath, ".json") || strings.HasSuffix(lowerPath, ".yaml") || strings.HasSuffix(lowerPath, ".yml")) {
+			resolvedEP, resolvedMethod, lErr := resolveLocalOpenAPIContract(nodePath, contract)
+			if lErr != nil {
+				return nil, lErr
+			}
+			endpoint = resolvedEP
+			if method == "" && resolvedMethod != "" {
+				method = resolvedMethod
+			}
+		} else {
+			endpoint = localPath
+		}
 	}
-	if _, sErr := domain.ValidateRemoteURLScheme(endpoint, false); sErr != nil {
+	if _, sErr := netguard.ValidateOutboundURL(endpoint); sErr != nil {
 		return nil, fmt.Errorf("OE6-INVALID-SCHEME: %w", sErr)
 	}
 	parsedURL, err := url.Parse(endpoint)
@@ -365,7 +527,22 @@ func (uc *InteractUseCase) executeHTTPContract(
 		return nil, fmt.Errorf("invalid HTTP contract endpoint '%s'", endpoint)
 	}
 
+	if method == "" {
+		if strings.TrimSpace(contract.BodyTemplate) != "" {
+			method = http.MethodPost
+		} else {
+			method = http.MethodGet
+		}
+	}
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+	default:
+		return nil, fmt.Errorf("unsupported HTTP contract method %q", method)
+	}
+
+	validatedParams := make(map[string]string, len(contract.Inputs))
 	q := parsedURL.Query()
+	hasBodyTemplate := strings.TrimSpace(contract.BodyTemplate) != ""
 	for _, inp := range contract.Inputs {
 		val, supplied := params[inp.Name]
 		if !supplied || val == "" {
@@ -377,15 +554,90 @@ func (uc *InteractUseCase) executeHTTPContract(
 		if err := validateContractParamValue(inp, val); err != nil {
 			return nil, err
 		}
-		q.Set(inp.Name, val)
+		validatedParams[inp.Name] = val
+		if !hasBodyTemplate {
+			q.Set(inp.Name, val)
+		}
 	}
-	parsedURL.RawQuery = q.Encode()
+	if !hasBodyTemplate {
+		parsedURL.RawQuery = q.Encode()
+	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
+	var reqBody io.Reader
+	if hasBodyTemplate {
+		rendered := contract.BodyTemplate
+		isJSON := strings.HasPrefix(strings.TrimSpace(rendered), "{") || strings.HasPrefix(strings.TrimSpace(rendered), "[")
+		for k, v := range validatedParams {
+			rendered = strings.ReplaceAll(rendered, "{{"+k+"}}", escapeContractTemplateValue(v, isJSON))
+		}
+		reqBody = strings.NewReader(rendered)
+	}
+
+	timeout := 30 * time.Second
+	if contract.TimeoutSeconds > 0 {
+		timeout = time.Duration(contract.TimeoutSeconds) * time.Second
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	httpReq, err := http.NewRequestWithContext(runCtx, method, parsedURL.String(), reqBody)
 	if err != nil {
 		return nil, err
 	}
-	httpReq.Header.Set("User-Agent", "okf-core/0.3 (Declarative Service Dispatcher)")
+	resolvedSecrets := make(map[string]string, len(contract.SecretRef))
+	for targetName, spec := range contract.SecretRef {
+		cleanTarget := strings.TrimSpace(targetName)
+		if cleanTarget == "" {
+			continue
+		}
+		if sv := resolveSecretRefValue(spec); sv != "" {
+			resolvedSecrets[cleanTarget] = sv
+		}
+	}
+	hasAuthHeader := false
+	hasContentType := false
+	for hk, hv := range contract.Headers {
+		cleanK := strings.TrimSpace(hk)
+		if cleanK == "" {
+			continue
+		}
+		resolvedV := hv
+		for sKey, sVal := range resolvedSecrets {
+			resolvedV = strings.ReplaceAll(resolvedV, "{{"+sKey+"}}", sVal)
+			resolvedV = strings.ReplaceAll(resolvedV, "{{secret}}", sVal)
+		}
+		httpReq.Header.Set(cleanK, resolvedV)
+		if strings.EqualFold(cleanK, "Authorization") {
+			hasAuthHeader = true
+		}
+		if strings.EqualFold(cleanK, "Content-Type") {
+			hasContentType = true
+		}
+	}
+	for sKey, sVal := range resolvedSecrets {
+		if strings.EqualFold(sKey, "Authorization") && !hasAuthHeader {
+			if !strings.Contains(sVal, " ") {
+				httpReq.Header.Set("Authorization", "Bearer "+sVal)
+			} else {
+				httpReq.Header.Set("Authorization", sVal)
+			}
+			hasAuthHeader = true
+		} else if !strings.Contains(contract.Headers[sKey], "{{"+sKey+"}}") && httpReq.Header.Get(sKey) == "" && !strings.EqualFold(sKey, "token") {
+			httpReq.Header.Set(sKey, sVal)
+		} else if strings.EqualFold(sKey, "token") && !hasAuthHeader {
+			httpReq.Header.Set("Authorization", "Bearer "+sVal)
+			hasAuthHeader = true
+		}
+	}
+	if hasBodyTemplate && !hasContentType {
+		trimmed := strings.TrimSpace(contract.BodyTemplate)
+		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+			httpReq.Header.Set("Content-Type", "application/json")
+		} else {
+			httpReq.Header.Set("Content-Type", "text/plain; charset=utf-8")
+		}
+	}
+	httpReq.Header.Set("User-Agent", "okf-core/0.4.1 (Declarative Service Dispatcher)")
 	resp, err := uc.httpClient.Do(httpReq)
 	if err != nil {
 		return nil, err

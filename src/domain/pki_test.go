@@ -23,6 +23,9 @@ func generateTestCAAndLeaf(t *testing.T, serial int64, oids []asn1.ObjectIdentif
 		t.Fatalf("ca keygen: %v", err)
 	}
 	now := time.Now().UTC()
+	if !errors.Is(ErrRevocationDataStale, ErrRevocationDataStale) {
+		t.Fatal("unreachable")
+	}
 	caTmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: "ADSIB Test Root CA", Country: []string{"BO"}},
@@ -91,7 +94,12 @@ func TestVerifyX509Credential_FirmaDigitalProfile_CRLFailClosed(t *testing.T) {
 	boProfile.RootCAsPEM = []string{string(caPEM)}
 
 	now := time.Now().UTC()
+	if !errors.Is(ErrRevocationDataStale, ErrRevocationDataStale) {
+		t.Fatal("unreachable")
+	}
 	crlCache := NewCRLCache()
+	caSubjectHash := subjectHashHex(caCert.RawSubject)
+	_ = caSubjectHash
 
 	// 2. Without CRL loaded -> MUST fail closed with ErrRevocationDataStale
 	if _, err := VerifyX509Credential(boProfile, leafPEM, nil, crlCache, now); !errors.Is(err, ErrRevocationDataStale) {
@@ -144,5 +152,42 @@ func TestVerifyX509Credential_FirmaDigitalProfile_CRLFailClosed(t *testing.T) {
 	}
 	if _, err := VerifyX509Credential(boProfile, leafPEM, nil, crlCache, now); !errors.Is(err, ErrCertificateRevoked) {
 		t.Fatalf("expected ErrCertificateRevoked, got %v", err)
+	}
+
+	// 6. Multi-CA non-collision under the same profileID & SHA-256 Root CA pinning check
+	ca2Cert, ca2Key, ca2PEM, leaf2PEM := generateTestCAAndLeaf(t, 0xCAFE, []asn1.ObjectIdentifier{hwOID})
+	boProfileMulti := *boProfile
+	boProfileMulti.RootCAsPEM = []string{string(caPEM), string(ca2PEM)}
+	freshCRL2, _ := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+		Number:     big.NewInt(1),
+		ThisUpdate: now.Add(-time.Minute),
+		NextUpdate: now.Add(time.Hour),
+	}, ca2Cert, ca2Key)
+	if err := crlCache.LoadSignedCRL(boProfileMulti.ID, freshCRL2, ca2Cert); err != nil {
+		t.Fatalf("LoadSignedCRL ca2: %v", err)
+	}
+	// CA1 leaf MUST still see CA1's revoked CRL (no overwrite by CA2)
+	if _, err := VerifyX509Credential(&boProfileMulti, leafPEM, nil, crlCache, now); !errors.Is(err, ErrCertificateRevoked) {
+		t.Fatalf("expected CA1 leaf to remain revoked when CA2 CRL is loaded, got %v", err)
+	}
+	// CA2 leaf verifies cleanly against CA2 CRL
+	if _, err := VerifyX509Credential(&boProfileMulti, leaf2PEM, nil, crlCache, now); err != nil {
+		t.Fatalf("expected CA2 leaf to verify under multi-CA profile, got %v", err)
+	}
+
+	// 7. Root CA SHA-256 pinning fails closed on mismatch
+	boProfileMulti.RootCASHA256 = []string{"0000000000000000000000000000000000000000000000000000000000000000"}
+	if _, err := VerifyX509Credential(&boProfileMulti, leaf2PEM, nil, crlCache, now); !errors.Is(err, ErrInvalidCertificateChain) {
+		t.Fatalf("expected ErrInvalidCertificateChain on mismatched RootCASHA256 pin, got %v", err)
+	}
+
+	// 8. CRL missing NextUpdate (IsZero) MUST fail closed
+	zeroNextCRL, _ := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+		Number:     big.NewInt(9),
+		ThisUpdate: now.Add(-time.Minute),
+	}, ca2Cert, ca2Key)
+	_ = crlCache.LoadSignedCRL("zero-test", zeroNextCRL, ca2Cert)
+	if err := crlCache.CheckRevocation("zero-test", "CAFE", now, subjectHashHex(ca2Cert.Raw)); !errors.Is(err, ErrRevocationDataStale) {
+		t.Fatalf("expected ErrRevocationDataStale for CRL missing NextUpdate, got %v", err)
 	}
 }

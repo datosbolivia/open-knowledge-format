@@ -117,15 +117,23 @@ type CLIOutputSpec struct {
 // Contract defines a syntactic, service, or CLI contract adhering to OKF/ODKF v0.3.
 // Supports inline specification, by-reference resolution (path/ref), and declarative CLI/API tool definitions.
 type Contract struct {
-	Type       string                 `json:"type" yaml:"type"`
-	Path       string                 `json:"path,omitempty" yaml:"path,omitempty"`
-	Ref        string                 `json:"ref,omitempty" yaml:"ref,omitempty"`               // By-Reference resolution (local path or remote URL)
-	Binary     string                 `json:"binary,omitempty" yaml:"binary,omitempty"`         // For type: owl-cli / okf-cli / cli_tool
-	Subcommand string                 `json:"subcommand,omitempty" yaml:"subcommand,omitempty"` // For type: owl-cli / okf-cli / cli_tool
-	Action     string                 `json:"action,omitempty" yaml:"action,omitempty"`         // ODRL action capability ("odrl:read", "odrl:aggregate")
-	Inputs     []CLIInputParam        `json:"inputs,omitempty" yaml:"inputs,omitempty"`         // For type: owl-cli / okf-cli / openapi
-	Outputs    *CLIOutputSpec         `json:"outputs,omitempty" yaml:"outputs,omitempty"`       // For type: owl-cli / okf-cli / openapi
-	Inline     map[string]interface{} `json:"inline,omitempty" yaml:"inline,omitempty"`         // Inline contract specification
+	Type           string                 `json:"type" yaml:"type"`
+	Path           string                 `json:"path,omitempty" yaml:"path,omitempty"`
+	Ref            string                 `json:"ref,omitempty" yaml:"ref,omitempty"`                         // By-Reference resolution (local path or remote URL)
+	Method         string                 `json:"method,omitempty" yaml:"method,omitempty"`                   // HTTP method (GET, POST, etc.)
+	OperationID    string                 `json:"operation_id,omitempty" yaml:"operation_id,omitempty"`       // OpenAPI operationId
+	Headers        map[string]string      `json:"headers,omitempty" yaml:"headers,omitempty"`                 // Static HTTP headers
+	SecretRef      map[string]string      `json:"secret_ref,omitempty" yaml:"secret_ref,omitempty"`           // Mapping targetName -> env:VAR_NAME
+	BodyTemplate   string                 `json:"body_template,omitempty" yaml:"body_template,omitempty"`     // Optional JSON/GraphQL payload template
+	Binary         string                 `json:"binary,omitempty" yaml:"binary,omitempty"`                   // For type: owl-cli / okf-cli / cli_tool
+	Subcommand     string                 `json:"subcommand,omitempty" yaml:"subcommand,omitempty"`           // For type: owl-cli / okf-cli / cli_tool
+	Action         string                 `json:"action,omitempty" yaml:"action,omitempty"`                   // ODRL action capability ("odrl:read", "odrl:aggregate")
+	Workdir        string                 `json:"workdir,omitempty" yaml:"workdir,omitempty"`                 // OE7-contained working directory for CLI
+	EnvAllowlist   []string               `json:"env_allowlist,omitempty" yaml:"env_allowlist,omitempty"`     // Explicit env var names allowed into CLI child
+	TimeoutSeconds int                    `json:"timeout_seconds,omitempty" yaml:"timeout_seconds,omitempty"` // Execution timeout in seconds
+	Inputs         []CLIInputParam        `json:"inputs,omitempty" yaml:"inputs,omitempty"`                   // For type: owl-cli / okf-cli / openapi
+	Outputs        *CLIOutputSpec         `json:"outputs,omitempty" yaml:"outputs,omitempty"`                 // For type: owl-cli / okf-cli / openapi
+	Inline         map[string]interface{} `json:"inline,omitempty" yaml:"inline,omitempty"`                   // Inline contract specification
 }
 
 // Resource represents an individual tabular or binary asset within a Data Product.
@@ -293,6 +301,8 @@ type Manifest struct {
 	Broader        StringList                        `json:"broader,omitempty" yaml:"broader,omitempty"`
 	Nature         string                            `json:"nature,omitempty" yaml:"nature,omitempty"` // tabular, multidimensional, geospatial, document, graph, service_api, model
 	Status         string                            `json:"status,omitempty" yaml:"status,omitempty"` // draft, proposed, active, stable, deprecated, retired, superseded
+	AccessLayer    string                            `json:"access_layer,omitempty" yaml:"access_layer,omitempty"` // L0, L1, L2, L3 (RFC-0002)
+	AuthGovernance *AuthGovernancePolicy             `json:"auth_governance,omitempty" yaml:"auth_governance,omitempty"`
 	Supersedes     string                            `json:"supersedes,omitempty" yaml:"supersedes,omitempty"`
 	SupersededBy   string                            `json:"superseded_by,omitempty" yaml:"superseded_by,omitempty"`
 	StaleAfter     string                            `json:"stale_after,omitempty" yaml:"stale_after,omitempty"`

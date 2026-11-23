@@ -335,10 +335,27 @@ func AttestComputation(conceptPath string, executedSQLOrReceipt string, params m
 		}, fmt.Errorf("no computation block found in %s", conceptPath)
 	}
 
-	// Bind declared parameters (e.g. @year or {{ var('year') }})
+	// Bind declared parameters (e.g. @year or {{ var('year') }}) with word boundaries and SQLi validation
 	boundSanctioned := sanctionedSQL
 	for k, v := range params {
-		boundSanctioned = strings.ReplaceAll(boundSanctioned, "@"+k, v)
+		if err := validateAttestParamLiteral(k, v); err != nil {
+			return &domain.AttestationVerdict{
+				Verdict:   "error",
+				CheckedAt: now,
+				Reason:    err.Error(),
+			}, err
+		}
+		paramRe, err := regexp.Compile(`@` + regexp.QuoteMeta(k) + `\b`)
+		if err != nil {
+			return &domain.AttestationVerdict{
+				Verdict:   "error",
+				CheckedAt: now,
+				Reason:    fmt.Sprintf("invalid parameter name %q", k),
+			}, err
+		}
+		boundSanctioned = paramRe.ReplaceAllStringFunc(boundSanctioned, func(string) string {
+			return v
+		})
 		boundSanctioned = strings.ReplaceAll(boundSanctioned, fmt.Sprintf("{{ var('%s') }}", k), v)
 	}
 
@@ -392,6 +409,19 @@ func AttestComputation(conceptPath string, executedSQLOrReceipt string, params m
 		CheckedAt:          now,
 		Reason:             fmt.Sprintf("Executed SQL does not match sanctioned computation (expected hash %s)", canonicalHash),
 	}, nil
+}
+
+func validateAttestParamLiteral(key, val string) error {
+	if strings.ContainsAny(val, "\x00\r\n;") {
+		return fmt.Errorf("unsafe characters in attested parameter %q", key)
+	}
+	if strings.Contains(val, "--") || strings.Contains(val, "/*") || strings.Contains(val, "*/") {
+		return fmt.Errorf("SQL comment sequence rejected in attested parameter %q", key)
+	}
+	if strings.Count(val, "'")%2 != 0 {
+		return fmt.Errorf("unbalanced quotes rejected in attested parameter %q", key)
+	}
+	return nil
 }
 
 func fileExists(p string) bool {

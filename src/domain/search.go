@@ -210,12 +210,17 @@ func inferDocKindFromManifest(m Manifest) string {
 
 func extractDomainAndLayer(m Manifest) (domainName string, accessLayer string, publishedAt string) {
 	accessLayer = string(LayerL0OpenStatic)
+	if strings.TrimSpace(m.AccessLayer) != "" {
+		accessLayer = strings.ToUpper(strings.TrimSpace(m.AccessLayer))
+	}
 	if m.CustomFields != nil {
 		if d, ok := m.CustomFields["domain"].(string); ok {
 			domainName = strings.TrimSpace(d)
 		}
-		if al, ok := m.CustomFields["access_layer"].(string); ok && strings.TrimSpace(al) != "" {
-			accessLayer = strings.ToUpper(strings.TrimSpace(al))
+		if accessLayer == string(LayerL0OpenStatic) {
+			if al, ok := m.CustomFields["access_layer"].(string); ok && strings.TrimSpace(al) != "" {
+				accessLayer = strings.ToUpper(strings.TrimSpace(al))
+			}
 		}
 		if pa, ok := m.CustomFields["published_at"].(string); ok {
 			publishedAt = strings.TrimSpace(pa)

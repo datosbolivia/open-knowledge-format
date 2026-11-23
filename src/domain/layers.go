@@ -10,8 +10,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -431,20 +433,121 @@ func ComputeActorPseudonym(epochKey []byte, subjectID string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// AuditEscrowEnvelope holds an X25519 + AES-256-GCM write-only encrypted audit evidence record (RFC-0002 §5.1).
+// AuditEscrowEnvelope holds an X25519 + HKDF-SHA256 + AES-256-GCM write-only encrypted audit evidence record (RFC-0002 §5.1).
 type AuditEscrowEnvelope struct {
-	Algorithm       string `json:"alg"` // "X25519-HMAC-SHA256-AES256GCM"
+	Algorithm       string `json:"alg"` // "X25519-HKDF-SHA256-AES256GCM"
 	EphemeralPubHex string `json:"epk"`
 	NonceHex        string `json:"nonce"`
 	CiphertextHex   string `json:"ciphertext"`
 }
 
 func deriveEscrowKey(sharedSecret, ephPub, recipientPub []byte) []byte {
-	mac := hmac.New(sha256.New, []byte("okf-audit-escrow-v1"))
-	mac.Write(sharedSecret)
-	mac.Write(ephPub)
-	mac.Write(recipientPub)
-	return mac.Sum(nil) // 32 bytes for AES-256
+	// RFC 5869 HKDF-SHA256: Extract(salt=ephPub||recipientPub, ikm=sharedSecret) -> Expand(prk, info, 32)
+	extract := hmac.New(sha256.New, append(append([]byte(nil), ephPub...), recipientPub...))
+	extract.Write(sharedSecret)
+	prk := extract.Sum(nil)
+
+	expand := hmac.New(sha256.New, prk)
+	expand.Write([]byte("okf-audit-escrow-v1"))
+	expand.Write([]byte{0x01})
+	return expand.Sum(nil)
+}
+
+// ComputeEd25519JKT computes the RFC 7638 JWK SHA-256 thumbprint for an Ed25519 OKP public key.
+func ComputeEd25519JKT(pub ed25519.PublicKey) string {
+	xB64 := base64.RawURLEncoding.EncodeToString(pub)
+	// Keys sorted lexicographically per RFC 7638 §3.2: crv, kty, x
+	canonicalJWK := fmt.Sprintf(`{"crv":"Ed25519","kty":"OKP","x":"%s"}`, xB64)
+	sum := sha256.Sum256([]byte(canonicalJWK))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func normalizeHTU(rawURL string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + u.EscapedPath()
+}
+
+// VerifyDPoPProof validates a compact DPoP JWT (RFC 9449) bound to an Ed25519 ephemeral key,
+// matching expectedJKT, HTTP method/URI, grant token ath hash, and ±60s freshness window.
+func VerifyDPoPProof(dpopJWT, method, targetURI, accessToken, expectedJKT string, now time.Time) (string, error) {
+	parts := strings.Split(strings.TrimSpace(dpopJWT), ".")
+	if len(parts) != 3 {
+		return "", errors.New("invalid DPoP JWT format")
+	}
+	hdrBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return "", fmt.Errorf("invalid DPoP header encoding: %w", err)
+	}
+	var hdr struct {
+		Typ string `json:"typ"`
+		Alg string `json:"alg"`
+		JWK struct {
+			Kty string `json:"kty"`
+			Crv string `json:"crv"`
+			X   string `json:"x"`
+		} `json:"jwk"`
+	}
+	if err := json.Unmarshal(hdrBytes, &hdr); err != nil {
+		return "", fmt.Errorf("invalid DPoP header JSON: %w", err)
+	}
+	if strings.ToLower(hdr.Typ) != "dpop+jwt" || hdr.Alg != "EdDSA" {
+		return "", errors.New("DPoP header requires typ='dpop+jwt' and alg='EdDSA'")
+	}
+	if hdr.JWK.Kty != "OKP" || hdr.JWK.Crv != "Ed25519" {
+		return "", errors.New("DPoP jwk must be OKP Ed25519")
+	}
+	pubBytes, err := base64.RawURLEncoding.DecodeString(hdr.JWK.X)
+	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+		return "", errors.New("invalid Ed25519 DPoP jwk.x")
+	}
+	sigBytes, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(sigBytes) != ed25519.SignatureSize {
+		return "", errors.New("invalid DPoP signature")
+	}
+	if !ed25519.Verify(ed25519.PublicKey(pubBytes), []byte(parts[0]+"."+parts[1]), sigBytes) {
+		return "", errors.New("DPoP signature verification failed")
+	}
+	actualJKT := ComputeEd25519JKT(ed25519.PublicKey(pubBytes))
+	if expectedJKT != "" && !hmac.Equal([]byte(actualJKT), []byte(expectedJKT)) {
+		return "", errors.New("DPoP JWK thumbprint mismatch (cnf.jkt)")
+	}
+	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", fmt.Errorf("invalid DPoP payload encoding: %w", err)
+	}
+	var claims struct {
+		JTI string `json:"jti"`
+		HTM string `json:"htm"`
+		HTU string `json:"htu"`
+		IAT int64  `json:"iat"`
+		ATH string `json:"ath"`
+	}
+	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
+		return "", fmt.Errorf("invalid DPoP claims JSON: %w", err)
+	}
+	if strings.TrimSpace(claims.JTI) == "" {
+		return "", errors.New("DPoP jti is required")
+	}
+	if strings.ToUpper(strings.TrimSpace(claims.HTM)) != strings.ToUpper(strings.TrimSpace(method)) {
+		return "", fmt.Errorf("DPoP htm mismatch: expected %s, got %s", method, claims.HTM)
+	}
+	if normalizeHTU(claims.HTU) == "" || normalizeHTU(claims.HTU) != normalizeHTU(targetURI) {
+		return "", fmt.Errorf("DPoP htu mismatch: %s vs %s", claims.HTU, targetURI)
+	}
+	if claims.IAT < now.Unix()-60 || claims.IAT > now.Unix()+60 {
+		return "", errors.New("DPoP iat outside +-60s window")
+	}
+	if accessToken != "" {
+		tokenSum := sha256.Sum256([]byte(accessToken))
+		expectedATH := base64.RawURLEncoding.EncodeToString(tokenSum[:])
+		if !hmac.Equal([]byte(strings.TrimSpace(claims.ATH)), []byte(expectedATH)) {
+			return "", errors.New("DPoP ath access token hash mismatch")
+		}
+	}
+	return strings.TrimSpace(claims.JTI), nil
 }
 
 // SealAuditEscrow encrypts sensitive identity/certificate evidence under an oversight X25519 public key.
@@ -475,7 +578,7 @@ func SealAuditEscrow(plaintext []byte, oversightPub *ecdh.PublicKey) (*AuditEscr
 	}
 	ct := gcm.Seal(nil, nonce, plaintext, []byte("okf-audit-escrow-v1"))
 	return &AuditEscrowEnvelope{
-		Algorithm:       "X25519-HMAC-SHA256-AES256GCM",
+		Algorithm:       "X25519-HKDF-SHA256-AES256GCM",
 		EphemeralPubHex: hex.EncodeToString(ephPriv.PublicKey().Bytes()),
 		NonceHex:        hex.EncodeToString(nonce),
 		CiphertextHex:   hex.EncodeToString(ct),

@@ -55,7 +55,9 @@ type PKIProfile struct {
 	Country        string            `yaml:"country" json:"country"`
 	LoA            LoA               `yaml:"loa" json:"loa"`
 	RequireCRL     bool              `yaml:"require_crl" json:"require_crl"`
+	RequireOCSP    bool              `yaml:"require_ocsp" json:"require_ocsp,omitempty"`
 	RootCAsPEM     []string          `yaml:"root_cas_pem" json:"root_cas_pem,omitempty"`
+	RootCASHA256   []string          `yaml:"root_cas_sha256" json:"root_cas_sha256,omitempty"`
 	RootCAURLs     []string          `yaml:"root_ca_urls" json:"root_ca_urls,omitempty"`
 	IssuerCertURLs []string          `yaml:"issuer_cert_urls" json:"issuer_cert_urls,omitempty"`
 	CRLURLs        []string          `yaml:"crl_urls" json:"crl_urls,omitempty"`
@@ -118,10 +120,11 @@ type crlEntry struct {
 	revoked    map[string]time.Time // uppercase hex serial -> revocation time
 }
 
-// CRLCache maintains an O(1) in-memory index of verified X.509 CRLs with fail-closed freshness checks.
+// CRLCache maintains an O(1) in-memory index of verified X.509 CRLs keyed by
+// (profileID, issuerSubjectSHA256) with fail-closed freshness checks.
 type CRLCache struct {
 	mu      sync.RWMutex
-	entries map[string]*crlEntry // profileID -> latest verified CRL
+	entries map[string]*crlEntry // "<profileID>:<issuerHash>" -> latest verified CRL
 }
 
 // NewCRLCache constructs an empty fail-closed CRLCache.
@@ -129,7 +132,40 @@ func NewCRLCache() *CRLCache {
 	return &CRLCache{entries: make(map[string]*crlEntry)}
 }
 
-// LoadSignedCRL verifies a DER-encoded X.509 CRL against issuerCert and indexes all revoked serials.
+func subjectHashHex(rawDER []byte) string {
+	sum := sha256.Sum256(rawDER)
+	return hex.EncodeToString(sum[:8])
+}
+
+func crlCacheKey(profileID, issuerHash string) string {
+	p := strings.ToLower(strings.TrimSpace(profileID))
+	if strings.TrimSpace(issuerHash) == "" {
+		return p
+	}
+	return p + ":" + strings.ToLower(strings.TrimSpace(issuerHash))
+}
+
+// VerifyRootCAPin checks a certificate DER against configured SHA-256 hex pins (if non-empty).
+func VerifyRootCAPin(cert *x509.Certificate, pins []string) error {
+	if len(pins) == 0 {
+		return nil
+	}
+	if cert == nil {
+		return errors.New("root CA certificate is nil")
+	}
+	sum := sha256.Sum256(cert.Raw)
+	gotHex := strings.ToLower(hex.EncodeToString(sum[:]))
+	for _, pin := range pins {
+		cleanPin := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(pin), "sha256:"))
+		if cleanPin != "" && cleanPin == gotHex {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: root CA fingerprint %s does not match configured SHA-256 pins", ErrInvalidCertificateChain, gotHex)
+}
+
+// LoadSignedCRL verifies a DER-encoded X.509 CRL against issuerCert and indexes all revoked serials
+// under (profileID, issuerSubjectSHA256) so multi-generation CAs never overwrite each other.
 func (c *CRLCache) LoadSignedCRL(profileID string, crlDER []byte, issuerCert *x509.Certificate) error {
 	if issuerCert == nil {
 		return errors.New("issuer certificate is required to verify CRL signature")
@@ -147,8 +183,9 @@ func (c *CRLCache) LoadSignedCRL(profileID string, crlDER []byte, issuerCert *x5
 			revokedMap[strings.ToUpper(entry.SerialNumber.Text(16))] = entry.RevocationTime
 		}
 	}
+	key := crlCacheKey(profileID, subjectHashHex(issuerCert.Raw))
 	c.mu.Lock()
-	c.entries[strings.ToLower(strings.TrimSpace(profileID))] = &crlEntry{
+	c.entries[key] = &crlEntry{
 		nextUpdate: rl.NextUpdate,
 		revoked:    revokedMap,
 	}
@@ -156,20 +193,24 @@ func (c *CRLCache) LoadSignedCRL(profileID string, crlDER []byte, issuerCert *x5
 	return nil
 }
 
-// CheckRevocation evaluates a certificate serial against the cached CRL for profileID.
-// Fails closed with ErrRevocationDataStale when no CRL is loaded or nextUpdate has elapsed.
-func (c *CRLCache) CheckRevocation(profileID string, serialHex string, now time.Time) error {
+// CheckRevocation evaluates a certificate serial against the cached CRL for (profileID, issuerHash).
+// Fails closed with ErrRevocationDataStale when no CRL is loaded, NextUpdate is missing, or expired.
+func (c *CRLCache) CheckRevocation(profileID string, serialHex string, now time.Time, issuerHash ...string) error {
 	if c == nil {
 		return fmt.Errorf("%w: CRL cache is not initialized", ErrRevocationDataStale)
 	}
+	iHash := ""
+	if len(issuerHash) > 0 {
+		iHash = issuerHash[0]
+	}
 	c.mu.RLock()
-	entry, ok := c.entries[strings.ToLower(strings.TrimSpace(profileID))]
+	entry, ok := c.entries[crlCacheKey(profileID, iHash)]
 	c.mu.RUnlock()
 	if !ok || entry == nil {
-		return fmt.Errorf("%w: no verified CRL loaded for profile '%s'", ErrRevocationDataStale, profileID)
+		return fmt.Errorf("%w: no verified CRL loaded for profile '%s' issuer '%s'", ErrRevocationDataStale, profileID, iHash)
 	}
-	if !entry.nextUpdate.IsZero() && now.After(entry.nextUpdate) {
-		return fmt.Errorf("%w: CRL for profile '%s' expired at %s", ErrRevocationDataStale, profileID, entry.nextUpdate.UTC().Format(time.RFC3339))
+	if entry.nextUpdate.IsZero() || now.After(entry.nextUpdate) {
+		return fmt.Errorf("%w: CRL for profile '%s' missing or expired nextUpdate (%s)", ErrRevocationDataStale, profileID, entry.nextUpdate.UTC().Format(time.RFC3339))
 	}
 	if revTime, revoked := entry.revoked[strings.ToUpper(strings.TrimSpace(serialHex))]; revoked {
 		return fmt.Errorf("%w: serial %s revoked at %s", ErrCertificateRevoked, serialHex, revTime.UTC().Format(time.RFC3339))
@@ -238,9 +279,14 @@ func VerifyX509Credential(
 
 	roots := x509.NewCertPool()
 	for _, rootPEM := range profile.RootCAsPEM {
-		if !roots.AppendCertsFromPEM([]byte(rootPEM)) {
+		cert, pErr := parseSingleCertPEM([]byte(rootPEM))
+		if pErr != nil {
 			return nil, fmt.Errorf("%w: invalid root CA PEM in profile '%s'", ErrInvalidCertificateChain, profile.ID)
 		}
+		if err := VerifyRootCAPin(cert, profile.RootCASHA256); err != nil {
+			return nil, err
+		}
+		roots.AddCert(cert)
 	}
 	inters := x509.NewCertPool()
 	for _, interPEM := range intermediatesPEM {
@@ -253,19 +299,21 @@ func VerifyX509Credential(
 		CurrentTime:   now,
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
 	}
-	if _, err := leaf.Verify(opts); err != nil {
+	chains, err := leaf.Verify(opts)
+	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidCertificateChain, err)
 	}
 
+	issuerHash := subjectHashHex(leaf.RawIssuer)
+	if len(chains) > 0 && len(chains[0]) > 1 {
+		issuerHash = subjectHashHex(chains[0][1].Raw)
+	}
 	serialHex := strings.ToUpper(leaf.SerialNumber.Text(16))
 	if profile.RequireCRL {
-		if err := crlCache.CheckRevocation(profile.ID, serialHex, now); err != nil {
+		if err := crlCache.CheckRevocation(profile.ID, serialHex, now, issuerHash); err != nil {
 			return nil, err
 		}
 	}
-
-	issuerSum := sha256.Sum256(leaf.RawIssuer)
-	issuerHash := hex.EncodeToString(issuerSum[:8])
 	subjSum := sha256.Sum256(leaf.RawSubject)
 	subjHash := hex.EncodeToString(subjSum[:12])
 	country := strings.ToLower(strings.TrimSpace(profile.Country))

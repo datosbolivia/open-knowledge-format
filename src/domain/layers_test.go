@@ -4,9 +4,14 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 )
 
 func TestValidateLayerAccess_OrthogonalityAndL1RawSQL(t *testing.T) {
@@ -216,5 +221,55 @@ func TestValidateAuthGovernance_CustodianConfigurableMethods(t *testing.T) {
 	}
 	if err := ValidateAuthGovernance(govSSH, AuthMethodSSHKey, "", true, LoA1Attributed, pub2Hex); !errors.Is(err, ErrPublicKeyNotAllowed) {
 		t.Fatalf("expected ErrPublicKeyNotAllowed for unknown machine key, got %v", err)
+	}
+}
+
+func TestRFC7638Thumbprint_And_DPoPProofVerification(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("keygen: %v", err)
+	}
+	jkt := ComputeEd25519JKT(pub)
+	if jkt == "" {
+		t.Fatalf("expected non-empty RFC 7638 thumbprint")
+	}
+
+	grantID := "grt_test_001"
+	athSum := sha256.Sum256([]byte(grantID))
+	ath := base64.RawURLEncoding.EncodeToString(athSum[:])
+	now := time.Now().UTC()
+
+	hdrJSON, _ := json.Marshal(map[string]interface{}{
+		"typ": "dpop+jwt",
+		"alg": "EdDSA",
+		"jwk": map[string]string{
+			"kty": "OKP",
+			"crv": "Ed25519",
+			"x":   base64.RawURLEncoding.EncodeToString(pub),
+		},
+	})
+	claimsJSON, _ := json.Marshal(map[string]interface{}{
+		"jti": "jti-unique-001",
+		"htm": "POST",
+		"htu": "http://127.0.0.1:8080/api/query",
+		"iat": now.Unix(),
+		"ath": ath,
+	})
+	signingInput := base64.RawURLEncoding.EncodeToString(hdrJSON) + "." + base64.RawURLEncoding.EncodeToString(claimsJSON)
+	sig := ed25519.Sign(priv, []byte(signingInput))
+	dpopJWT := fmt.Sprintf("%s.%s", signingInput, base64.RawURLEncoding.EncodeToString(sig))
+
+	jti, err := VerifyDPoPProof(dpopJWT, "POST", "http://127.0.0.1:8080/api/query?ignored=1", grantID, jkt, now)
+	if err != nil || jti != "jti-unique-001" {
+		t.Fatalf("expected valid DPoP proof, got jti=%q err=%v", jti, err)
+	}
+
+	// Wrong cnf_jkt must fail closed
+	if _, err := VerifyDPoPProof(dpopJWT, "POST", "http://127.0.0.1:8080/api/query", grantID, "wrong-thumbprint", now); err == nil {
+		t.Fatalf("expected DPoP proof with mismatched jkt to fail")
+	}
+	// Wrong access token ath must fail closed
+	if _, err := VerifyDPoPProof(dpopJWT, "POST", "http://127.0.0.1:8080/api/query", "other-grant", jkt, now); err == nil {
+		t.Fatalf("expected DPoP proof with mismatched ath to fail")
 	}
 }

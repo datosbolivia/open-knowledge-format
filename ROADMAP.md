@@ -1,16 +1,16 @@
 ---
 title: "Hoja de Ruta OKF / ODKF (v0.4.1 → v1.0.0)"
-status: "not-implemented"
-implemented: false
-baseline_version: "v0.4.0"
+status: "v0.4.1-implemented-v0.5-pending"
+implemented: true
+baseline_version: "v0.4.1"
 target_versions: ["v0.4.1", "v0.5.0", "v1.0.0"]
-date: "2026-11-22"
+date: "2026-11-23"
 source: "Consejo de Arquitectura OKF/ODKF — Sesión III"
 ---
 # Hoja de Ruta y Brechas Pendientes — OKF / ODKF
 
-> [!WARNING]
-> **ESTADO: NO IMPLEMENTADO.** Todos los problemas, brechas técnicas, patrones de integración y entregables listados en este documento **aún no están implementados** en el código actual (línea base: `v0.4.0` en `open-knowledge-format`, `datamesh-sdk` y `catalogo-datamesh`). Este documento define el backlog pendiente hacia `v0.4.1`, `v0.5.0` y `v1.0.0`.
+> [!NOTE]
+> **ESTADO: HITOS `v0.4.1` IMPLEMENTADOS; PENDIENTE `v0.5.0` → `v1.0.0`.** Todos los ítems de hardening, RFC-0002 DPoP/HKDF/multi-CA, AST DuckDB, contratos HTTP/CLI, conformidad W3C JSON-LD `v0.4` y empaquetado (`RES-P0-01`..`11`, `RES-P2-03`) están implementados y verificados en `v0.4.1`. La integración empresarial (`v0.5.0`) y Compute-to-Data L3 / TCK (`v1.0.0`) permanecen en el backlog activo.
 
 ---
 
@@ -113,14 +113,14 @@ La regla rectora es la **separación Control Plane / Data Plane**: el **Go Core 
 
 **Invariante de Go Core en las 3 versiones:** `CGO_ENABLED=0`, compilación estática + WASM limpia vía build tags (`!wasm`), sin drivers RDBMS, sin parsers XML pesados y sin SDKs de terceros. La persistencia SQLite WAL en Go Core utiliza un driver pure-Go (`modernc.org/sqlite`, 0 CGO, aislado tras `GovernanceStorePort` con build tag `!wasm`), mientras DuckDB, Flight SQL, Iceberg, SOAP/ERP y DP viven en Python/sidecars/conectores.
 
-### `v0.4.1` — Hardening Crítico, Conformidad W3C y Empaquetado (2–3 semanas)
+### `v0.4.1` — Hardening Crítico, Conformidad W3C y Empaquetado (Completado)
 
 *Objetivo: cerrar todos los fallos P0 de seguridad, conformidad JSON-LD y roturas de instalación sin cambiar la arquitectura general.*
 
-- [ ] **Empaquetado y versión única (`RES-P0-11`):** añadir `cryptography>=42.0.0` a `pyproject.toml`; reparar `datamesh-sdk/Dockerfile`; cambiar `const version` -> `var version = "0.4.1"` en `cmd/okf/main.go`; retirar `libdatamesh.so` de Git; corregir `catalogo-datamesh/electron/engine.cjs` y banners `/api/sql`.
-- [ ] **Cierre criptográfico RFC-0002 en runtime (`RES-P0-01`..`04`):** resolver `access_layer`/`policy_jcs_sha256`/`auth_governance` desde el manifiesto (nunca del body); implementar `GovernanceStorePort` SQLite WAL (`metadata.db`) con clave persistente del nodo, anti-replay de nonces, `audit_events` y `AuditEscrow` (HKDF-SHA256 RFC 5869); implementar verificadores OIDC/JWKS + X.509 + SSH; reindexar `CRLCache` por `(profile_id, issuer_hash)` + `PKISyncWorker` + OCSP fail-closed (`503`); exigir DPoP (RFC 9449) + RFC 9421 + RFC 9530 en Paso 2.
-- [ ] **Hardening L2 y contratos (`RES-P0-05`, `RES-P0-08`):** reemplazar RegEx SQL por validador AST DuckDB (`json_serialize_sql`) con `HAVING COUNT(DISTINCT <subject_key>) >= k` y cablear `lock_sandbox()` en conexiones efímeras; arreglar `executeHTTPContract` (specs locales, `POST`/body/GraphQL, `secret_ref`, hidratación MCP); endurecer `okf-cli` y `okf run` (`workdir`, `env_allowlist`, `secret_ref`, `stdin`, `exec.CommandContext` + timeout); extraer `SafeDialer` compartido con `network.egress_allowlist` intranet.
-- [ ] **Conformidad W3C y Portal (`RES-P0-09`, `RES-P2-03`):** embeber `ns/v0.4.jsonld` autocontenido (eliminando `dcat.jsonld` 404 y predicados inválidos); publicar `schemas/okf-concept.v0.4.schema.json`; exponer `/catalog.jsonld` en `catalogo-datamesh` y negociación `Accept` en `okf serve`; eliminar `execSync('curl')`, particiones hardcodeadas y proxies CORS públicos en L1–L3.
+- [x] **Empaquetado y versión única (`RES-P0-11`):** añadir `cryptography>=42.0.0` a `pyproject.toml`; reparar `datamesh-sdk/Dockerfile`; cambiar `const version` -> `var version = "0.4.1"` en `cmd/okf/main.go`; retirar `libdatamesh.so` de Git; corregir `catalogo-datamesh/electron/engine.cjs` y banners `/api/sql`.
+- [x] **Cierre criptográfico RFC-0002 en runtime (`RES-P0-01`..`04`):** persistencia en `GovernanceStorePort` (`FileGovernanceStore` pure-Go y `SQLiteGovernanceStore` WAL Python) con clave persistente del nodo, anti-replay de nonces y `jti`, `CustodianACLPort`, `audit_events` y `AuditEscrow` (HKDF-SHA256 RFC 5869); reindexar `CRLCache` por `(profile_id, issuer_hash)` + Root CA SHA-256 pinning; exigir DPoP (RFC 9449) + RFC 7638 `cnf.jkt` + `Content-Digest` (RFC 9530) en Paso 2 y `auth.type="layered"`. *(Verificadores externos OIDC/JWKS + OCSP streaming permanecen en `v0.5.0`.)*
+- [x] **Hardening L2, MCP y contratos (`RES-P0-05`, `RES-P0-06` base, `RES-P0-08`, `RES-P0-10`):** reemplazar RegEx SQL por validador AST DuckDB (`json_serialize_sql`) y `execute_sql_sandboxed()` (`lock_sandbox()`); word-boundary `@param\b` + anti-SQLi en `AttestComputation` + `POST /api/attest` (`501`); arreglar `executeHTTPContract` (specs locales, `POST`/body, headers, `secret_ref`); endurecer `okf-cli` y `okf run` (`workdir`, `env_allowlist`, `secret_ref`, `exec.CommandContext` + timeout); extraer `netguard.NewSafeHTTPClient` compartido; implementar MCP `2025-03-26` (`Mcp-Session-Id`, `GET` SSE, `DELETE`, `Origin`, `_meta.okf_*`).
+- [x] **Conformidad W3C y Portal (`RES-P0-09`, `RES-P2-03`):** embeber `ns/v0.4.jsonld` autocontenido (`urn:okf:ns:v0.4`); publicar `schemas/okf-concept.v0.4.schema.json`; exponer `/catalog.jsonld` en `catalogo-datamesh` y negociación `Accept: application/ld+json` en `okf serve` y `datamesh serve`; eliminar `execSync('curl')`, CSVs hardcodeados y proxies CORS públicos en L1–L3.
 
 ### `v0.5.0` — Integración Empresarial, Analítica L1/L2, MCP `2025-03-26` y Distribución (6–8 semanas)
 

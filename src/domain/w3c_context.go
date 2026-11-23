@@ -1,21 +1,25 @@
 package domain
 
 import (
+	_ "embed"
 	"strings"
 )
 
-// OKFImplicitContextURI is the sovereign, offline-safe W3C JSON-LD @context URN for OKF/ODKF v0.3 (§14.2, §16.4).
-// Nodes also serve the dereferenceable JSON-LD document locally at /.well-known/okf-context.jsonld.
-const OKFImplicitContextURI = "urn:okf:ns:v0.3"
+//go:embed ns_v04.jsonld
+var EmbeddedContextV04 []byte
+
+// OKFImplicitContextURI is the sovereign, offline-safe W3C JSON-LD @context URN for OKF/ODKF v0.4 (§14.2, §16.4).
+// Nodes serve the embedded JSON-LD 1.1 document locally at /.well-known/okf-context.jsonld.
+const OKFImplicitContextURI = "urn:okf:ns:v0.4"
 
 // OKFLocalContextPath is the node-local HTTP path serving the dereferenceable JSON-LD 1.1 @context document.
 const OKFLocalContextPath = "/.well-known/okf-context.jsonld"
 
-// W3CStandardNamespaces enumerates the canonical W3C and allied vocabularies in the OKF v0.3 @context.
+// W3CStandardNamespaces enumerates the canonical W3C and allied vocabularies in the OKF v0.4 @context.
 func W3CStandardNamespaces() map[string]string {
 	return map[string]string{
-		"@vocab":  "urn:okf:ns:v0.3#",
-		"okf":     "urn:okf:ns:v0.3#",
+		"@vocab":  "urn:okf:ns:v0.4#",
+		"okf":     "urn:okf:ns:v0.4#",
 		"dcat":    "http://www.w3.org/ns/dcat#",
 		"dcterms": "http://purl.org/dc/terms/",
 		"dct":     "http://purl.org/dc/terms/",

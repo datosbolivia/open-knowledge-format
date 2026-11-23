@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"crypto/ecdh"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,11 +14,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/datosbolivia/open-knowledge-format/src/adapters/outbound/manifests"
 	"github.com/datosbolivia/open-knowledge-format/src/domain"
 	"github.com/datosbolivia/open-knowledge-format/src/ports/inbound"
+	"github.com/datosbolivia/open-knowledge-format/src/ports/outbound"
 	"github.com/datosbolivia/open-knowledge-format/src/usecases"
 )
 
@@ -33,13 +36,16 @@ type ServerConfig struct {
 
 // Dependencies groups application use cases exposed by the HTTP & MCP server.
 type Dependencies struct {
-	CatalogUC     *usecases.DiscoverCatalogUseCase
-	DataProductUC *usecases.ResolveDataProductUseCase
-	QueryUC       *usecases.QueryDataProductUseCase
-	TranslateUC   *usecases.TranslateUseCase
-	InteractUC    *usecases.InteractUseCase
-	SearchUC      *usecases.SearchKnowledgeUseCase
-	AppConfig     domain.Config
+	CatalogUC       *usecases.DiscoverCatalogUseCase
+	DataProductUC   *usecases.ResolveDataProductUseCase
+	QueryUC         *usecases.QueryDataProductUseCase
+	TranslateUC     *usecases.TranslateUseCase
+	InteractUC      *usecases.InteractUseCase
+	SearchUC        *usecases.SearchKnowledgeUseCase
+	GovernanceStore outbound.GovernanceStorePort
+	CustodianACL    outbound.CustodianACLPort
+	OversightPubKey *ecdh.PublicKey
+	AppConfig       domain.Config
 }
 
 type dynamicContractTool struct {
@@ -180,13 +186,32 @@ func discoverBundleContractTools(bundleDir string) []dynamicContractTool {
 	return discovered
 }
 
+type mcpSessionState struct {
+	SessionID        string
+	ContextIsolation bool
+}
+
+func isAllowedMCPOrigin(origin string) bool {
+	if strings.TrimSpace(origin) == "" {
+		return true
+	}
+	lower := strings.ToLower(strings.TrimSpace(origin))
+	return strings.HasPrefix(lower, "http://localhost") ||
+		strings.HasPrefix(lower, "https://localhost") ||
+		strings.HasPrefix(lower, "http://127.0.0.1") ||
+		strings.HasPrefix(lower, "https://127.0.0.1") ||
+		strings.HasPrefix(lower, "http://[::1]") ||
+		strings.HasPrefix(lower, "https://[::1]")
+}
+
 func setCorsHeadersIfEnabled(w http.ResponseWriter, enabled bool) {
 	if !enabled {
 		return
 	}
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, DPoP, Content-Digest, Signature, Signature-Input, Mcp-Session-Id, X-Requested-With")
+	w.Header().Set("Access-Control-Expose-Headers", "OKF-Receipt, Mcp-Session-Id, X-OKF-LLM-Context")
 }
 
 func writeJSONError(w http.ResponseWriter, statusCode int, message string) {
@@ -210,7 +235,11 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 	}
 
 	mux := http.NewServeMux()
-	grants := newGrantRegistry()
+	grants := newGrantRegistry(deps.GovernanceStore, deps.CustodianACL, deps.OversightPubKey)
+	var mcpMu sync.Mutex
+	mcpSessions := map[string]*mcpSessionState{
+		"default": {SessionID: "default"},
+	}
 
 	// 1. Health check
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -219,12 +248,12 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"status":  "ok",
 			"service": "okf-server",
-			"version": "0.4.0",
+			"version": "0.4.1",
 			"time":    time.Now().UTC().Format(time.RFC3339),
 		})
 	})
 
-	// 1b. Standardized Well-Known Discovery (/.well-known/datamesh.json & /.well-known/okf.json) — RFC-0002 v0.4
+	// 1b. Standardized Well-Known Discovery (/.well-known/datamesh.json & /.well-known/okf.json) — RFC-0002 v0.4.1
 	wellKnownHandler := func(w http.ResponseWriter, r *http.Request) {
 		setCorsHeadersIfEnabled(w, cfg.EnableCors)
 		w.Header().Set("Content-Type", "application/json")
@@ -233,16 +262,17 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			origin = fmt.Sprintf("http://%s", r.Host)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"schema_version": "0.4.0",
+			"schema_version": "0.4.1",
 			"protocol":       "OKF/ODKF v0.4",
 			"rfc_support":    []string{"RFC-0002"},
 			"@context":       domain.OKFLocalContextPath,
 			"context_urn":    domain.OKFImplicitContextURI,
-			"layers":         []string{"L0", "L1", "L2"},
+			"layers":         []string{"L0", "L1", "L2", "L3"},
 			"modalities": map[string]interface{}{
 				"L0": []string{"static-http-range", "llms-txt", "dcat-jsonld"},
 				"L1": []string{"attested-computation", "openapi-3.1", "okf-cli", "mcp-streamable-http"},
 				"L2": []string{"governed-sql-post", "ast-allowlist"},
+				"L3": []string{"clean-room-g2g", "audit-escrow"},
 			},
 			"catalog": map[string]interface{}{
 				"name":         "okf_sovereign_node",
@@ -253,26 +283,28 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 				"description":  "W3C-native Open Knowledge Format HTTP, SQL, Translation & MCP Node",
 			},
 			"auth": map[string]interface{}{
-				"type":            "none",
+				"type":            "layered",
 				"required":        false,
 				"grants_endpoint": "/okf/v1/grants",
 				"receipt_header":  "OKF-Receipt",
 				"L0":              map[string]interface{}{"type": "none", "required_loa": "LoA-0"},
 				"L1":              map[string]interface{}{"type": "signed-conformant-request", "required_loa": "LoA-1", "schemes": []string{"github-id", "orcid", "ed25519"}},
-				"L2":              map[string]interface{}{"type": "signed-conformant-request", "required_loa": "LoA-2", "schemes": []string{"did:web", "mtls-rfc8705", "x509-qes"}},
+				"L2":              map[string]interface{}{"type": "dpop+ed25519", "required_loa": "LoA-2", "schemes": []string{"did:web", "mtls-rfc8705", "x509-qes"}},
+				"L3":              map[string]interface{}{"type": "dpop+ed25519", "required_loa": "LoA-3", "schemes": []string{"x509-qes", "mtls-rfc8705"}},
 			},
 			"endpoints": map[string]interface{}{
 				"catalog": "/api/catalog",
 				"search":  "/api/search",
 				"query":   "/api/query",
 				"sql":     "/api/sql",
+				"attest":  "/api/attest",
 				"grants":  "/okf/v1/grants",
 				"mcp":     "/mcp",
 			},
 			"mcp": map[string]interface{}{
-				"transport":                       "streamable-http",
-				"protocol_version":                "2025-03-26",
-				"supports_elicitation":            true,
+				"transport":                         "streamable-http",
+				"protocol_version":                  "2025-03-26",
+				"supports_elicitation":              true,
 				"context_isolation_required_layers": []string{"L3"},
 			},
 			"capabilities": map[string]interface{}{
@@ -294,33 +326,8 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 	mux.HandleFunc(domain.OKFLocalContextPath, func(w http.ResponseWriter, r *http.Request) {
 		setCorsHeadersIfEnabled(w, cfg.EnableCors)
 		w.Header().Set("Content-Type", "application/ld+json")
-		ctxMap := make(map[string]interface{})
-		ctxMap["@version"] = 1.1
-		for k, v := range domain.W3CStandardNamespaces() {
-			ctxMap[k] = v
-		}
-		ctxMap["type"] = "@type"
-		ctxMap["resource"] = "@id"
-		ctxMap["id"] = "@id"
-		ctxMap["title"] = "dcterms:title"
-		ctxMap["description"] = "dcterms:description"
-		ctxMap["license"] = "dcterms:license"
-		ctxMap["tags"] = "dcat:keyword"
-		ctxMap["contracts"] = "dcterms:conformsTo"
-		ctxMap["sources"] = "prov:wasDerivedFrom"
-		ctxMap["generated"] = "prov:qualifiedGeneration"
-		ctxMap["verified"] = "prov:wasAttributedTo"
-		ctxMap["policy"] = "odrl:hasPolicy"
-		ctxMap["policies"] = "odrl:hasPolicy"
-		ctxMap["quality"] = "dqv:hasQualityMeasurement"
-		ctxMap["stale_after"] = "okf:staleAfter"
-		ctxMap["access_layer"] = "okf:accessLayer"
-		ctxMap["exact_match"] = "skos:exactMatch"
-		ctxMap["close_match"] = "skos:closeMatch"
-		ctxMap["broader"] = "skos:broader"
-		ctxMap["spatial"] = "dcterms:spatial"
-		ctxMap["temporal"] = "dcterms:temporal"
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"@context": ctxMap})
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		_, _ = w.Write(domain.EmbeddedContextV04)
 	})
 
 	// 1c. RFC-0002 Step 1: Signed Policy Adhesion & Ephemeral Grant Issuance (POST /okf/v1/grants)
@@ -348,13 +355,13 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			writeJSONError(w, http.StatusBadRequest, "Invalid JSON body")
 			return
 		}
-		grant, err := grants.issueGrant(req)
+		grant, err := grants.issueGrant(r.Context(), req)
 		if err != nil {
 			if errors.Is(err, domain.ErrUnenforceablePolicyConstraint) {
 				writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
 				return
 			}
-			if errors.Is(err, domain.ErrInsufficientLoA) {
+			if errors.Is(err, domain.ErrInsufficientLoA) || errors.Is(err, domain.ErrCustodianACLDenied) || errors.Is(err, domain.ErrPolicyViolation) {
 				writeJSONError(w, http.StatusForbidden, err.Error())
 				return
 			}
@@ -395,7 +402,7 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			return
 		}
 
-		req.Header.Set("User-Agent", "OKF-Sovereign-Proxy/0.4.0 (+https://github.com/open-knowledge-format/open-knowledge-format)")
+		req.Header.Set("User-Agent", "OKF-Sovereign-Proxy/0.4.1 (+https://github.com/open-knowledge-format/open-knowledge-format)")
 		client := NewSafeHTTPClient(30 * time.Second)
 		resp, err := client.Do(req)
 		if err != nil {
@@ -446,8 +453,43 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		w.Header().Set("Vary", "Accept")
+		if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/ld+json") {
+			w.Header().Set("Content-Type", "application/ld+json")
+			title := cat.Title
+			if strings.TrimSpace(title) == "" {
+				title = "OKF Sovereign Catalog"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"@context":      domain.OKFLocalContextPath,
+				"@type":         "dcat:Catalog",
+				"dcterms:title": title,
+				"dcat:dataset":  cat.Entries,
+			})
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(cat)
+	})
+
+	// 3a. L1 Attested Computation stub (501 until v0.5.0 Wasmtime/attested runner ships)
+	mux.HandleFunc("/api/attest", func(w http.ResponseWriter, r *http.Request) {
+		setCorsHeadersIfEnabled(w, cfg.EnableCors)
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST, OPTIONS")
+			writeJSONError(w, http.StatusMethodNotAllowed, "POST required for /api/attest")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotImplemented)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"error_code": "L1_ATTEST_NOT_ENABLED",
+			"error":      "L1 attested computation execution is scheduled for v0.5.0",
+		})
 	})
 
 	// 3b. REST API: /api/search (Full-Text & Knowledge Graph SearchPort endpoint)
@@ -566,17 +608,18 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			}
 			var activeGrant *domain.PolicyGrant
 			if layer == domain.LayerL2GovernedSQL || layer == domain.LayerL3CleanRoomG2G {
-				grantID := strings.TrimSpace(reqBody.GrantID)
-				if grantID == "" {
-					grantID = strings.TrimSpace(r.Header.Get("X-OKF-Grant-ID"))
-				}
-				gObj, gErr := grants.consumeGrant(grantID, layer)
+				gObj, gErr := grants.verifyDPoPAndConsumeGrant(r.Context(), r, rawBody, layer, reqBody.ResourceURI)
 				if gErr != nil {
-					if errors.Is(gErr, domain.ErrInsufficientLoA) {
+					if errors.Is(gErr, domain.ErrInsufficientLoA) || errors.Is(gErr, domain.ErrCustodianACLDenied) || errors.Is(gErr, domain.ErrPolicyViolation) {
 						writeJSONError(w, http.StatusForbidden, gErr.Error())
 						return
 					}
-					writePolicyConsentChallenge(w, reqBody.ResourceURI, layer, "")
+					if errors.Is(gErr, errDPoPUnauthorized) {
+						w.Header().Set("WWW-Authenticate", `DPoP error="invalid_dpop_proof", algs="EdDSA"`)
+						writeJSONError(w, http.StatusUnauthorized, gErr.Error())
+						return
+					}
+					grants.writePolicyConsentChallenge(r.Context(), w, reqBody.ResourceURI, layer, "")
 					return
 				}
 				activeGrant = gObj
@@ -600,7 +643,7 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			}
 			respBytes, _ := json.Marshal(res)
 			if activeGrant != nil {
-				if rcptHeader, rErr := grants.signReceiptHeader(activeGrant, rawBody, respBytes); rErr == nil {
+				if rcptHeader, rErr := grants.signReceiptHeader(r.Context(), activeGrant, rawBody, respBytes); rErr == nil {
 					w.Header().Set("OKF-Receipt", rcptHeader)
 				}
 			}
@@ -611,15 +654,58 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 	mux.HandleFunc("/api/query", queryHandler(false))
 	mux.HandleFunc("/api/sql", queryHandler(true))
 
-	// 5. Model Context Protocol (MCP) JSON-RPC 2.0 Endpoint (/mcp)
+	// 5. Model Context Protocol (MCP) Streamable HTTP Endpoint (/mcp) — 2025-03-26
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		setCorsHeadersIfEnabled(w, cfg.EnableCors)
+		if !cfg.EnableCors && !isAllowedMCPOrigin(r.Header.Get("Origin")) {
+			writeJSONError(w, http.StatusForbidden, "Untrusted Origin rejected by MCP endpoint")
+			return
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
 		if !cfg.EnableMcp {
 			writeJSONError(w, http.StatusForbidden, "MCP endpoint is disabled on this server")
+			return
+		}
+
+		reqSessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
+		if r.Method == http.MethodDelete {
+			if reqSessionID == "" {
+				writeJSONError(w, http.StatusBadRequest, "Mcp-Session-Id header is required for DELETE /mcp")
+				return
+			}
+			mcpMu.Lock()
+			delete(mcpSessions, reqSessionID)
+			mcpMu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		if r.Method == http.MethodGet {
+			if reqSessionID != "" {
+				mcpMu.Lock()
+				_, exists := mcpSessions[reqSessionID]
+				mcpMu.Unlock()
+				if !exists {
+					writeJSONError(w, http.StatusNotFound, "Unknown MCP session")
+					return
+				}
+			}
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Connection", "keep-alive")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(": okf-mcp-stream\n\n"))
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			if r.Header.Get("X-OKF-SSE-Once") == "1" {
+				return
+			}
+			<-r.Context().Done()
 			return
 		}
 
@@ -649,8 +735,30 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			return
 		}
 
-		resp := handleMcpRPC(r.Context(), rpcReq.Method, rpcReq.Params, rpcReq.ID, cfg, deps)
+		mcpMu.Lock()
+		sessionID := reqSessionID
+		if rpcReq.Method == "initialize" && sessionID == "" {
+			sessionID = randomHexID("mcp_", 12)
+		}
+		if sessionID == "" {
+			sessionID = "default"
+		}
+		sess, exists := mcpSessions[sessionID]
+		if !exists {
+			sess = &mcpSessionState{SessionID: sessionID}
+			mcpSessions[sessionID] = sess
+		}
+		if rpcReq.Method == "initialize" {
+			sess.ContextIsolation = extractMCPContextIsolation(rpcReq.Params)
+		}
+		sessionSnap := *sess
+		mcpMu.Unlock()
+
+		resp := handleMcpRPC(r.Context(), rpcReq.Method, rpcReq.Params, rpcReq.ID, cfg, deps, sessionSnap, grants)
 		w.Header().Set("Content-Type", "application/json")
+		if sessionID != "default" {
+			w.Header().Set("Mcp-Session-Id", sessionID)
+		}
 		_ = json.NewEncoder(w).Encode(resp)
 	})
 
@@ -667,7 +775,7 @@ func StartServer(cfg ServerConfig, deps Dependencies) error {
 	fmt.Fprintf(os.Stdout, "  - Discovery:  http://%s/.well-known/okf.json\n", addr)
 	fmt.Fprintf(os.Stdout, "  - CORS Proxy: http://%s/proxy?url=<target_url> (enabled=%t)\n", addr, cfg.EnableProxy)
 	fmt.Fprintf(os.Stdout, "  - REST Cat:   http://%s/api/catalog\n", addr)
-	fmt.Fprintf(os.Stdout, "  - REST SQL:   http://%s/api/sql?q=<sql_query>\n", addr)
+	fmt.Fprintf(os.Stdout, "  - REST Query: POST http://%s/api/query\n", addr)
 	fmt.Fprintf(os.Stdout, "  - MCP RPC:    http://%s/mcp (enabled=%t)\n", addr, cfg.EnableMcp)
 
 	server := &http.Server{
@@ -681,16 +789,40 @@ func StartServer(cfg ServerConfig, deps Dependencies) error {
 	return server.ListenAndServe()
 }
 
-func mcpToolTextResult(id interface{}, text string, isError bool) map[string]interface{} {
+func extractMCPContextIsolation(params map[string]interface{}) bool {
+	if params == nil {
+		return false
+	}
+	caps, _ := params["capabilities"].(map[string]interface{})
+	if caps == nil {
+		return false
+	}
+	exp, _ := caps["experimental"].(map[string]interface{})
+	if exp == nil {
+		return false
+	}
+	okfCap, _ := exp["okf"].(map[string]interface{})
+	if okfCap == nil {
+		return false
+	}
+	iso, _ := okfCap["context_isolation"].(bool)
+	return iso
+}
+
+func mcpToolTextResult(id interface{}, text string, isError bool, extraMeta ...map[string]interface{}) map[string]interface{} {
+	res := map[string]interface{}{
+		"isError": isError,
+		"content": []map[string]interface{}{
+			{"type": "text", "text": text},
+		},
+	}
+	if len(extraMeta) > 0 && len(extraMeta[0]) > 0 {
+		res["_meta"] = extraMeta[0]
+	}
 	return map[string]interface{}{
 		"jsonrpc": "2.0",
 		"id":      id,
-		"result": map[string]interface{}{
-			"isError": isError,
-			"content": []map[string]interface{}{
-				{"type": "text", "text": text},
-			},
-		},
+		"result":  res,
 	}
 }
 
@@ -701,6 +833,8 @@ func handleMcpRPC(
 	id interface{},
 	cfg ServerConfig,
 	deps Dependencies,
+	session mcpSessionState,
+	grants *grantRegistry,
 ) map[string]interface{} {
 	dynTools := discoverBundleContractTools(cfg.BundleDir)
 
@@ -710,13 +844,21 @@ func handleMcpRPC(
 			"jsonrpc": "2.0",
 			"id":      id,
 			"result": map[string]interface{}{
-				"protocolVersion": "2024-11-05",
+				"protocolVersion": "2025-03-26",
 				"serverInfo": map[string]interface{}{
 					"name":    "okf-sovereign-server",
-					"version": "0.3.0",
+					"version": "0.4.1",
 				},
 				"capabilities": map[string]interface{}{
 					"tools": map[string]interface{}{},
+					"experimental": map[string]interface{}{
+						"okf": map[string]interface{}{
+							"rfc":               "RFC-0002",
+							"layers":            []string{"L0", "L1", "L2", "L3"},
+							"context_isolation": true,
+							"grants_endpoint":   "/okf/v1/grants",
+						},
+					},
 				},
 			},
 		}
@@ -851,11 +993,65 @@ func handleMcpRPC(
 			if sqlQ == "" {
 				sqlQ, _ = args["sql"].(string)
 			}
+			meta, _ := params["_meta"].(map[string]interface{})
+			conformantReq, _ := meta["okf_conformant_request"].(map[string]interface{})
+			rawLayer, _ := args["access_layer"].(string)
+			if rawLayer == "" && conformantReq != nil {
+				rawLayer, _ = conformantReq["access_layer"].(string)
+			}
+			layer, lErr := domain.ParseAccessLayer(rawLayer)
+			if lErr != nil {
+				return mcpToolTextResult(id, lErr.Error(), true)
+			}
+			if layer == domain.LayerL1Attested {
+				return mcpToolTextResult(id, "L1_RAW_SQL_PROHIBITED: free-text SQL is prohibited on L1", true)
+			}
+			if layer == domain.LayerL3CleanRoomG2G && !session.ContextIsolation {
+				return mcpToolTextResult(id, "CONTEXT_ISOLATION_REQUIRED: Layer L3 requires capabilities.experimental.okf.context_isolation=true", true)
+			}
+			var activeGrant *domain.PolicyGrant
+			var resURI string
+			if rURI, ok := args["resource_uri"].(string); ok {
+				resURI = rURI
+			}
+			if layer == domain.LayerL2GovernedSQL || layer == domain.LayerL3CleanRoomG2G {
+				grantID, _ := conformantReq["grant_id"].(string)
+				if grantID == "" || grants == nil {
+					challengeNonce := randomHexID("nonce_", 16)
+					policyHash, _ := domain.ComputePolicyJCSHash(map[string]interface{}{"access_layer": string(layer)})
+					if grants != nil {
+						_ = grants.store.SaveNonce(ctx, challengeNonce, resURI, policyHash, time.Now().UTC().Add(10*time.Minute))
+					}
+					return mcpToolTextResult(id, "POLICY_CONSENT_REQUIRED", true, map[string]interface{}{
+						"okf_policy_challenge": map[string]interface{}{
+							"error_code":       "POLICY_CONSENT_REQUIRED",
+							"access_layer":     layer,
+							"required_loa":     domain.RequiredLoAForLayer(layer),
+							"policy_jcs_sha256": policyHash,
+							"nonce":            challengeNonce,
+							"grants_endpoint":  "/okf/v1/grants",
+						},
+					})
+				}
+				gObj, gErr := grants.store.ConsumeGrant(ctx, grantID, layer, resURI, time.Now().UTC())
+				if gErr != nil {
+					return mcpToolTextResult(id, gErr.Error(), true)
+				}
+				activeGrant = gObj
+			}
 			res, err := deps.QueryUC.ExecuteSQL(ctx, sqlQ)
 			if err != nil {
 				return mcpToolTextResult(id, fmt.Sprintf("SQL Error: %s", err.Error()), true)
 			}
 			bytes, _ := json.Marshal(res)
+			if activeGrant != nil && grants != nil {
+				reqBytes, _ := json.Marshal(args)
+				if rcptHeader, rErr := grants.signReceiptHeader(ctx, activeGrant, reqBytes, bytes); rErr == nil {
+					return mcpToolTextResult(id, string(bytes), false, map[string]interface{}{
+						"okf_receipt": rcptHeader,
+					})
+				}
+			}
 			return mcpToolTextResult(id, string(bytes), false)
 		}
 
@@ -1047,7 +1243,7 @@ func handleMcpRPC(
 		return map[string]interface{}{
 			"jsonrpc": "2.0",
 			"id":      id,
-			"result":  "pong",
+			"result":  map[string]interface{}{},
 		}
 
 	default:
