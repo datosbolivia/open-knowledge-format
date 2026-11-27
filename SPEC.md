@@ -1,6 +1,6 @@
 # Open Knowledge Format (OKF)
 
-**Version 0.3**
+**Version 0.4.1** *(Core OKF v0.3 + ODKF / RFC-0002 Runtime Profile v0.4.1)*
 
 OKF is an open, human- and agent-friendly format for representing
 *knowledge*: the metadata, context, and curated insight that surrounds

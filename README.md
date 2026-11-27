@@ -1,6 +1,6 @@
 # Open Knowledge Format (OKF)
 
-### 📖 [Read the Open Knowledge Format v0.3 specification → SPEC.md](SPEC.md)
+### 📖 [Read the Open Knowledge Format specification → SPEC.md](SPEC.md) · [Changelog (v0.4.1)](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
 > **This repository is primarily about the [Open Knowledge Format
 > (OKF)](SPEC.md).**
@@ -20,9 +20,11 @@
 >   bundled in this repo.
 >
 > The specification is complemented by a **pure-Go, W3C-native Domain-Driven Design (DDD) core**
-> in [`src/`](src/) (`gopkg.in/yaml.v3` as sole external dependency, zero CGO), providing:
-> - **W3C YAML-LD & Lossless `_extras` Translation (`okf translate`)**: Bijective conversion across OKF Markdown, W3C DCAT-AP v3 JSON-LD, CKAN Action API v3, Frictionless Data Package v2, STAC, and Schema.org Dataset without losing foreign attributes.
-> - **Multimodal Tool & API Dispatch (`okf exec` & MCP `/mcp`)**: Safe discrete-argv execution of specialized domain CLIs (`okf-cli` — GDAL, CDO, DuckDB, R) and HTTP/OpenAPI/SPARQL endpoints governed by W3C ODRL 2.2 + DPV policies.
+> in [`src/`](src/) (`gopkg.in/yaml.v3` as sole external dependency, `CGO_ENABLED=0`, clean `js/wasm`), providing:
+> - **RFC-0002 Layered Access (`L0`–`L3`) & Cryptographic Runtime (`v0.4.1`)**: Ephemeral `PolicyGrant` issuance (`POST /okf/v1/grants`) backed by persistent `GovernanceStorePort` (`FileGovernanceStore`), `CustodianACLPort`, Step 2 RFC 9449 `DPoP` + RFC 7638 `cnf.jkt` + RFC 9530 `Content-Digest`, multi-CA `CRLCache` with Root CA SHA-256 pinning, and HKDF-SHA256 (RFC 5869) `AuditEscrow`.
+> - **W3C YAML-LD (`urn:okf:ns:v0.4`) & Lossless `_extras` Translation (`okf translate`)**: Self-contained embedded [`ns/v0.4.jsonld`](ns/v0.4.jsonld) (`//go:embed`) + [`schemas/okf-concept.v0.4.schema.json`](schemas/okf-concept.v0.4.schema.json), `Accept: application/ld+json` catalog negotiation, and bijective conversion across OKF Markdown, W3C DCAT-AP v3 JSON-LD, CKAN Action API v3, Frictionless Data Package v2, STAC, and Schema.org Dataset without losing foreign attributes.
+> - **Hexagonal SearchPort (`/api/search`)**: Typesense and fail-closed in-memory full-text & knowledge-graph search adapters excluding `L3` nodes.
+> - **Multimodal Tool & API Dispatch (`okf exec` & MCP `2025-03-26` `/mcp`)**: Safe discrete-argv execution of specialized domain CLIs (`okf-cli`) and HTTP/OpenAPI/SPARQL endpoints with `netguard` SSRF egress checks, stripped child env, local OpenAPI specs, `secret_ref`, and Streamable HTTP (`Mcp-Session-Id`, SSE, `DELETE`, `Origin`).
 > - **High-performance validation, bundle auditing, and self-contained Cytoscape.js visualization** without external cloud or framework dependencies.
 >
 > **See OKF in practice** — three ready-to-browse bundles produced by this
@@ -260,7 +262,7 @@ flowchart LR
 
 ## Interface
 
-- **Normative Specification & Schema**: [`SPEC.md`](./SPEC.md), [`docs/SPECIFICATION_DRIVEN_DESIGN.md`](./docs/SPECIFICATION_DRIVEN_DESIGN.md), and [`schemas/okf-concept.schema.json`](./schemas/okf-concept.schema.json).
+- **Normative Specification, Changelog & Schemas**: [`SPEC.md`](./SPEC.md), [`CHANGELOG.md`](./CHANGELOG.md), [`ROADMAP.md`](./ROADMAP.md), [`ns/v0.4.jsonld`](./ns/v0.4.jsonld), [`schemas/okf-concept.v0.4.schema.json`](./schemas/okf-concept.v0.4.schema.json), and [`schemas/okf-concept.schema.json`](./schemas/okf-concept.schema.json).
 - **CLI Entrypoints**:
   - `okf` ([`./src/cmd/okf/README.md`](./src/cmd/okf/README.md)): `init`, `add`, `link`, `run`, `audit`, `graph`, `index`, `validate`, `diff`, `attest`, `visualize`, `inspect`, `translate`, `exec`, `catalog`, `search`, `query`, `sql`, `serve`, `version`, `help`.
   - `datamesh` ([`./src/adapters/inbound/cli/README.md`](./src/adapters/inbound/cli/README.md)): compatibility CLI exposing `catalog`, `search`, `get`, `translate`, `exec`, `validate`, `sql`, `query`, `lineage`, `serve`, `config`.
