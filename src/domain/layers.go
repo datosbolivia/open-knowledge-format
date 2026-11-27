@@ -8,12 +8,15 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -620,4 +623,91 @@ func OpenAuditEscrow(env *AuditEscrowEnvelope, oversightPriv *ecdh.PrivateKey) (
 		return nil, err
 	}
 	return gcm.Open(nil, nonce, ct, []byte("okf-audit-escrow-v1"))
+}
+
+func layerRank(l AccessLayer) int {
+	switch strings.ToUpper(strings.TrimSpace(string(l))) {
+	case "L0":
+		return 0
+	case "L1":
+		return 1
+	case "L2":
+		return 2
+	case "L3":
+		return 3
+	default:
+		return -1
+	}
+}
+
+// AccessLayerMeets checks whether a granted AccessLayer satisfies the required AccessLayer.
+func AccessLayerMeets(granted, required AccessLayer) bool {
+	g := layerRank(granted)
+	r := layerRank(required)
+	return g >= 0 && r >= 0 && g >= r
+}
+
+// ParseOversightX25519PublicKey parses an X25519 public key encoded as 64-char hex,
+// PKIX PEM ("BEGIN PUBLIC KEY"), or 32-byte standard/raw-URL base64.
+func ParseOversightX25519PublicKey(raw string) (*ecdh.PublicKey, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, errors.New("oversight X25519 public key cannot be empty")
+	}
+
+	if strings.Contains(trimmed, "-----BEGIN ") {
+		block, _ := pem.Decode([]byte(trimmed))
+		if block == nil {
+			return nil, errors.New("invalid PEM block for oversight X25519 public key")
+		}
+		anyPub, err := x509.ParsePKIXPublicKey(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("failed parsing PKIX oversight public key: %w", err)
+		}
+		pub, ok := anyPub.(*ecdh.PublicKey)
+		if !ok || pub.Curve() != ecdh.X25519() {
+			return nil, errors.New("oversight public key must be X25519")
+		}
+		return pub, nil
+	}
+
+	if b, err := hex.DecodeString(trimmed); err == nil && len(b) == 32 {
+		return ecdh.X25519().NewPublicKey(b)
+	}
+
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.RawURLEncoding} {
+		if b, err := enc.DecodeString(trimmed); err == nil && len(b) == 32 {
+			return ecdh.X25519().NewPublicKey(b)
+		}
+	}
+
+	return nil, errors.New("oversight public key must be a 64-char hex X25519 key, 32-byte base64 key, or X25519 PKIX PEM")
+}
+
+// LoadOversightX25519PublicKey loads an oversight X25519 public key from a file path
+// or an inline encoded key string (hex, base64, or PEM).
+func LoadOversightX25519PublicKey(spec string) (*ecdh.PublicKey, error) {
+	trimmed := strings.TrimSpace(spec)
+	if trimmed == "" {
+		return nil, errors.New("oversight public key spec cannot be empty")
+	}
+	if strings.HasPrefix(trimmed, "-----BEGIN ") {
+		return ParseOversightX25519PublicKey(trimmed)
+	}
+	if len(trimmed) == 64 {
+		if b, err := hex.DecodeString(trimmed); err == nil && len(b) == 32 {
+			return ecdh.X25519().NewPublicKey(b)
+		}
+	}
+	rawBytes, readErr := os.ReadFile(trimmed)
+	if readErr == nil {
+		return ParseOversightX25519PublicKey(string(rawBytes))
+	}
+	// If it does not look like a path, allow inline base64; otherwise report the file read error.
+	if !strings.ContainsAny(trimmed, "/\\.") {
+		if pub, err := ParseOversightX25519PublicKey(trimmed); err == nil {
+			return pub, nil
+		}
+	}
+	return nil, fmt.Errorf("failed loading oversight public key %q: %w", trimmed, readErr)
 }

@@ -112,6 +112,15 @@ func (g *grantRegistry) issueGrant(ctx context.Context, req struct {
 	}
 
 	now := time.Now().UTC()
+	if expStr := strings.TrimSpace(req.Adhesion.ExpiresAt); expStr != "" {
+		expTime, pErr := time.Parse(time.RFC3339, expStr)
+		if pErr != nil {
+			return nil, fmt.Errorf("adhesion.exp must be RFC3339 timestamp: %w", pErr)
+		}
+		if now.After(expTime.UTC()) {
+			return nil, errors.New("adhesion payload expired")
+		}
+	}
 	if err := g.store.ConsumeNonce(ctx, req.Adhesion.Nonce, req.Adhesion.ResourceURI, req.Adhesion.PolicyJCSSHA256, now); err != nil {
 		return nil, err
 	}
@@ -135,8 +144,11 @@ func (g *grantRegistry) issueGrant(ctx context.Context, req struct {
 		}
 	}
 
+	if req.MaxQueries < 0 {
+		return nil, errors.New("max_queries cannot be negative")
+	}
 	maxQ := req.MaxQueries
-	if maxQ <= 0 || maxQ > 1000 {
+	if maxQ == 0 || maxQ > 1000 {
 		maxQ = 100
 	}
 	ephHex := strings.TrimSpace(req.Adhesion.EphemeralPubHex)
@@ -217,7 +229,43 @@ func (g *grantRegistry) verifyDPoPAndConsumeGrant(
 		return nil, fmt.Errorf("%w: %v", errDPoPUnauthorized, err)
 	}
 
+	if err := g.authorizeACL(ctx, grant.SubjectID, effectiveResourceURI(resourceURI, grant.ResourceURI), requiredLayer); err != nil {
+		return nil, err
+	}
+
 	return g.store.ConsumeGrant(ctx, grantID, requiredLayer, resourceURI, now)
+}
+
+func effectiveResourceURI(requested, bound string) string {
+	if clean := strings.TrimSpace(requested); clean != "" {
+		return clean
+	}
+	return strings.TrimSpace(bound)
+}
+
+func (g *grantRegistry) authorizeACL(ctx context.Context, subjectID, resourceURI string, layer domain.AccessLayer) error {
+	if g.acl == nil {
+		return nil
+	}
+	_, allowed, aclErr := g.acl.Authorize(ctx, subjectID, resourceURI, layer)
+	if aclErr != nil {
+		return fmt.Errorf("%w: custodian ACL lookup failed: %v", domain.ErrCustodianACLDenied, aclErr)
+	}
+	if !allowed {
+		return fmt.Errorf("%w: subject %q is not authorized for %s", domain.ErrCustodianACLDenied, subjectID, layer)
+	}
+	return nil
+}
+
+func (g *grantRegistry) consumeGrantWithACL(ctx context.Context, grantID string, requiredLayer domain.AccessLayer, resourceURI string) (*domain.PolicyGrant, error) {
+	grant, err := g.store.GetGrant(ctx, grantID)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.authorizeACL(ctx, grant.SubjectID, effectiveResourceURI(resourceURI, grant.ResourceURI), requiredLayer); err != nil {
+		return nil, err
+	}
+	return g.store.ConsumeGrant(ctx, grantID, requiredLayer, resourceURI, time.Now().UTC())
 }
 
 func (g *grantRegistry) signReceiptHeader(ctx context.Context, grant *domain.PolicyGrant, reqBody, respBody []byte) (string, error) {
@@ -229,15 +277,20 @@ func (g *grantRegistry) signReceiptHeader(ctx context.Context, grant *domain.Pol
 
 	var escrow *domain.AuditEscrowEnvelope
 	if g.oversightPub != nil {
-		evidence, _ := json.Marshal(map[string]string{
+		evidence, mErr := json.Marshal(map[string]string{
 			"subject_id":  grant.SubjectID,
 			"grant_id":    grant.GrantID,
 			"dpv_purpose": grant.DPVPurpose,
 			"loa":         string(grant.LoA),
 		})
-		if env, sErr := domain.SealAuditEscrow(evidence, g.oversightPub); sErr == nil {
-			escrow = env
+		if mErr != nil {
+			return "", fmt.Errorf("failed marshaling audit escrow evidence: %w", mErr)
 		}
+		env, sErr := domain.SealAuditEscrow(evidence, g.oversightPub)
+		if sErr != nil {
+			return "", fmt.Errorf("failed sealing audit escrow: %w", sErr)
+		}
+		escrow = env
 	}
 
 	signed, err := g.store.AppendReceiptAndEscrow(ctx, domain.OKFReceipt{

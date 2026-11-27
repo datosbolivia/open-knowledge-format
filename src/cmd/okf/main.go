@@ -25,6 +25,10 @@ import (
 
 var version = "0.4.1"
 
+func versionBanner() string {
+	return fmt.Sprintf("okf version %s (OKF/ODKF v0.4.1 W3C-Native Meta-Specification Engine)", version)
+}
+
 func printUsage() {
 	fmt.Fprintf(os.Stderr, "Open Knowledge Format (OKF/ODKF) Engine & CLI - v%s\n"+
 		"W3C-native meta-specification for universal knowledge bundles, lossless standard translation, and tool dispatch.\n\n"+
@@ -102,7 +106,7 @@ func main() {
 	case "serve":
 		runServe(os.Args[2:])
 	case "version", "--version", "-v":
-		fmt.Printf("okf version %s (OKF/ODKF v0.3 W3C-Native Meta-Specification Engine)\n", version)
+		fmt.Println(versionBanner())
 	case "help", "--help", "-h":
 		printUsage()
 	default:
@@ -523,7 +527,7 @@ func isFlagBoolOnSet(fs *flag.FlagSet, arg string) bool {
 // for registered boolean flags. When stopAfterFirstPositional is true (e.g. 'okf run'),
 // all tokens after the first positional argument are forwarded verbatim to fs.Args() without
 // being consumed by okf's FlagSet.
-func parseFlexibleFlags(fs *flag.FlagSet, args []string, stopAfterFirstPositional ...bool) {
+func parseFlexibleFlags(fs *flag.FlagSet, args []string, stopAfterFirstPositional ...bool) error {
 	stopAtFirst := len(stopAfterFirstPositional) > 0 && stopAfterFirstPositional[0]
 	var flags, nonFlags []string
 	for i := 0; i < len(args); i++ {
@@ -547,10 +551,9 @@ func parseFlexibleFlags(fs *flag.FlagSet, args []string, stopAfterFirstPositiona
 		}
 	}
 	if len(nonFlags) > 0 {
-		_ = fs.Parse(append(append(flags, "--"), nonFlags...))
-	} else {
-		_ = fs.Parse(flags)
+		return fs.Parse(append(append(flags, "--"), nonFlags...))
 	}
+	return fs.Parse(flags)
 }
 
 func runRun(args []string) {
@@ -846,33 +849,93 @@ func runSQL(args []string) {
 	fmt.Println(string(out))
 }
 
-func runServe(args []string) {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+type serveOptions struct {
+	ServerConfig     httpserver.ServerConfig
+	GovStorePath     string
+	ACLFilePath      string
+	OversightPubSpec string
+}
+
+func parseServeOptions(args []string) (serveOptions, error) {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	port := fs.String("port", "8000", "TCP port to listen on")
 	host := fs.String("host", "127.0.0.1", "Host interface to bind")
 	bundleDir := fs.String("bundle", ".", "Local OKF bundle directory whose contracts are projected as MCP tools")
 	enableMcp := fs.Bool("mcp", true, "Enable Model Context Protocol (MCP) JSON-RPC 2.0 endpoint (/mcp)")
 	enableCors := fs.Bool("cors", true, "Enable CORS headers")
 	enableProxy := fs.Bool("proxy", true, "Enable SSRF-guarded /proxy endpoint")
-	parseFlexibleFlags(fs, args)
+	govStorePath := fs.String("gov-store", "", "Path to persistent RFC-0002 GovernanceStore JSON file")
+	aclFilePath := fs.String("acl-file", "", "Path to JSON/YAML Custodian ACL allowlist file")
+	oversightPubSpec := fs.String("oversight-pub", "", "Path or hex/PEM/base64 X25519 public key for RFC-0002 AuditEscrow")
 
+	if err := parseFlexibleFlags(fs, args); err != nil {
+		return serveOptions{}, err
+	}
+
+	return serveOptions{
+		ServerConfig: httpserver.ServerConfig{
+			Port:        *port,
+			Host:        *host,
+			EnableProxy: *enableProxy,
+			EnableMcp:   *enableMcp,
+			EnableCors:  *enableCors,
+			BundleDir:   *bundleDir,
+		},
+		GovStorePath:     strings.TrimSpace(*govStorePath),
+		ACLFilePath:      strings.TrimSpace(*aclFilePath),
+		OversightPubSpec: strings.TrimSpace(*oversightPubSpec),
+	}, nil
+}
+
+func buildServeDependencies(opts serveOptions) (httpserver.Dependencies, error) {
 	cfg, catalogUC, dataProductUC, queryUC, interactUC := wireMeshDependencies()
-	err := httpserver.StartServer(httpserver.ServerConfig{
-		Port:        *port,
-		Host:        *host,
-		EnableProxy: *enableProxy,
-		EnableMcp:   *enableMcp,
-		EnableCors:  *enableCors,
-		BundleDir:   *bundleDir,
-	}, httpserver.Dependencies{
+	deps := httpserver.Dependencies{
 		CatalogUC:     catalogUC,
 		DataProductUC: dataProductUC,
 		QueryUC:       queryUC,
 		TranslateUC:   usecases.NewTranslateUseCase(),
 		InteractUC:    interactUC,
 		AppConfig:     cfg,
-	})
+	}
+
+	if opts.GovStorePath != "" {
+		govStore, err := storage.NewFileGovernanceStore(opts.GovStorePath)
+		if err != nil {
+			return httpserver.Dependencies{}, fmt.Errorf("failed initializing persistent governance store at %q: %w", opts.GovStorePath, err)
+		}
+		deps.GovernanceStore = govStore
+	}
+
+	if opts.ACLFilePath != "" {
+		acl, err := storage.LoadCustodianACLFile(opts.ACLFilePath)
+		if err != nil {
+			return httpserver.Dependencies{}, fmt.Errorf("failed loading custodian ACL at %q: %w", opts.ACLFilePath, err)
+		}
+		deps.CustodianACL = acl
+	}
+
+	if opts.OversightPubSpec != "" {
+		pubKey, err := domain.LoadOversightX25519PublicKey(opts.OversightPubSpec)
+		if err != nil {
+			return httpserver.Dependencies{}, fmt.Errorf("failed loading oversight X25519 public key: %w", err)
+		}
+		deps.OversightPubKey = pubKey
+	}
+
+	return deps, nil
+}
+
+func runServe(args []string) {
+	opts, err := parseServeOptions(args)
 	if err != nil {
+		os.Exit(2)
+	}
+	deps, err := buildServeDependencies(opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Server configuration error: %v\n", err)
+		os.Exit(1)
+	}
+	if err := httpserver.StartServer(opts.ServerConfig, deps); err != nil {
 		fmt.Fprintf(os.Stderr, "Server failed: %v\n", err)
 		os.Exit(1)
 	}

@@ -643,9 +643,12 @@ func NewMux(cfg ServerConfig, deps Dependencies) *http.ServeMux {
 			}
 			respBytes, _ := json.Marshal(res)
 			if activeGrant != nil {
-				if rcptHeader, rErr := grants.signReceiptHeader(r.Context(), activeGrant, rawBody, respBytes); rErr == nil {
-					w.Header().Set("OKF-Receipt", rcptHeader)
+				rcptHeader, rErr := grants.signReceiptHeader(r.Context(), activeGrant, rawBody, respBytes)
+				if rErr != nil {
+					writeJSONError(w, http.StatusInternalServerError, "Failed to sign OKF-Receipt: "+rErr.Error())
+					return
 				}
+				w.Header().Set("OKF-Receipt", rcptHeader)
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(respBytes)
@@ -1033,7 +1036,7 @@ func handleMcpRPC(
 						},
 					})
 				}
-				gObj, gErr := grants.store.ConsumeGrant(ctx, grantID, layer, resURI, time.Now().UTC())
+				gObj, gErr := grants.consumeGrantWithACL(ctx, grantID, layer, resURI)
 				if gErr != nil {
 					return mcpToolTextResult(id, gErr.Error(), true)
 				}

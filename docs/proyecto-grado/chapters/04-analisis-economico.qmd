@@ -1,0 +1,112 @@
+# ANÁLISIS ECONÓMICO DEL PROYECTO {#sec-cap4}
+
+## Introducción {#sec-econ-intro}
+
+Además de resolver desafíos técnicos y legales, toda solución de ingeniería destinada al sector público, municipal o universitario debe demostrar que resulta económicamente viable y sostenible en el tiempo. El presente capítulo evalúa la conveniencia financiera de adoptar el ecosistema **OKF/ODKF v0.4.1** frente a plataformas convencionales basadas en servidores en la nube y conectores industriales pesados.
+
+Para ofrecer una evaluación transparente y comprensible tanto para especialistas financieros como para evaluadores técnicos, el estudio combina tres enfoques reconocidos internacionalmente: el dimensionamiento del software según las capacidades funcionales que ofrece al usuario (**Puntos de Función IFPUG**, @ifpug2010), la estimación de su valor de reemplazo si una empresa externa tuviera que construirlo desde cero (**COCOMO II**, @boehm2000) y el análisis clásico de flujo de caja a tres años mediante **Valor Actual Neto (VAN)**, **Tasa Interna de Retorno (TIR)** y **Relación Beneficio-Costo (RBC)** [@sapag2014]. Los cálculos paso a paso y tablas anuales completas se detallan en el @apx-economia.
+
+## Supuestos del Análisis {#sec-econ-supuestos}
+
+Las proyecciones se parametrizan para la realidad económica e institucional de Bolivia en la gestión 2026 bajo los siguientes supuestos conservadores:
+
+1.  **Moneda y tipo de cambio referencial:** dólares estadounidenses (USD) con conversión oficial referencial de **6,96 Bs/USD** para fines presupuestarios.
+2.  **Horizonte de evaluación ($N = 3\text{ años}$):** período coherente con la vigencia del plan estatal de gobierno electrónico PIGE 2025–2028 [@ds5468].
+3.  **Tasa de descuento o costo de oportunidad ($r = 12\text{ \% anual}$):** parámetro conservador habitual en proyectos de inversión pública y universitaria en Bolivia.
+4.  **Unidad de comparación:** operación continua de un catálogo institucional con publicación de datos abiertos, búsquedas, control de acceso por niveles y consultas analíticas seguras.
+
+## Estimación del Tamaño mediante Puntos de Función {#sec-econ-ifpug}
+
+El método de **Puntos de Función IFPUG (ISO/IEC 20926)** [@ifpug2010; @iso20926] mide el tamaño funcional de un sistema sin depender del lenguaje de programación empleado, contando cuántos archivos lógicos administra (`ILF`), con cuántas fuentes externas intercambia información (`EIF`), cuántas operaciones de ingreso procesa (`EI`), cuántos reportes genera (`EO`) y cuántas consultas atiende (`EQ`). La @tbl-ifpug-conteo resume el inventario verificado sobre el ecosistema completo.
+
+| Componente Funcional IFPUG | Baja (Cant. × Peso) | Media (Cant. × Peso) | Alta (Cant. × Peso) | Total UFP |
+|:--------------|:-------------:|:-------------:|:-------------:|:-------------:|
+| **Archivos Lógicos Internos (`ILF`)** *(Paquetes de datos, conceptos, caché, linaje, permisos, auditoría, listas de certificados, índice de búsqueda)* | 3 × 7 = 21 | 3 × 10 = 30 | 2 × 15 = 30 | **81** |
+| **Archivos de Interfaz Externa (`EIF`)** *(Catálogos web externos, CKAN, perfiles de firma digital, almacenamiento remoto, servicios API, Wikidata)* | 2 × 5 = 10 | 3 × 7 = 21 | 1 × 10 = 10 | **41** |
+| **Entradas Externas (`EI`)** *(Registro, validación, traducción entre estándares, emisión de permisos, indexado, auditoría)* | 4 × 3 = 12 | 8 × 4 = 32 | 4 × 6 = 24 | **68** |
+| **Salidas Externas (`EO`)** *(Reportes de trazabilidad, recibos digitales, vistas estadísticas seguras, feeds catálogos y resúmenes IA)* | 2 × 4 = 8 | 6 × 5 = 30 | 4 × 7 = 28 | **66** |
+| **Consultas Externas (`EQ`)** *(Búsqueda federada, inspección de metadatos, verificación de firmas, consultas para agentes IA)* | 3 × 3 = 9 | 4 × 4 = 16 | 3 × 6 = 18 | **43** |
+| **Total Puntos de Función Sin Ajustar (`UFP`)** | **14** | **26** | **14** | **299 UFP** |
+
+: Conteo consolidado de Puntos de Función Sin Ajustar (IFPUG 4.3.1) del ecosistema OKF/ODKF v0.4.1. {#tbl-ifpug-conteo}
+
+Debido a que el sistema integra comunicación distribuida en red, criptografía portable, reglas estrictas de privacidad y portabilidad multi-lenguaje, el Factor de Ajuste de Valor ($\text{VAF} = 1{,}25$) eleva el tamaño funcional final a:
+
+$$\text{AFP} = 299 \times 1{,}25 = 373{,}75 \approx \mathbf{374\text{ Puntos de Función Ajustados}}$$
+
+Como control de consistencia, dividir las **20.122 líneas** reales del núcleo principal entre los **374 AFP** da **53,8 líneas por punto de función**, exactamente dentro del rango empírico normal para programas escritos en Go (50–55 líneas por punto).
+
+## Estimación del Esfuerzo y Costo con COCOMO II {#sec-econ-cocomo}
+
+El modelo paramétrico **COCOMO II** [@boehm2000] estima cuánto esfuerzo requeriría un equipo empresarial tradicional para construir desde cero una plataforma de complejidad equivalente. Ponderando las **20,12 mil líneas** del núcleo central más las **38,07 mil líneas** de las herramientas y el portal web (con factor de adaptación hexagonal $\text{AAM} = 0{,}40$), resulta un tamaño efectivo equivalente de **35,35 KSLOC** y un esfuerzo teórico de reemplazo de:
+
+$$PM_{\text{tradicional}} = 2{,}94 \times (35{,}35)^{1{,}038} \times 0{,}84 \approx \mathbf{100{,}1\text{ persona-mes}}$$
+
+En términos económicos comprensibles, contratar en el mercado corporativo un desarrollo tradicional equivalente de 100,1 persona-mes costaría alrededor de **$250.250 USD**. En cambio, gracias al aprovechamiento de estándares abiertos preexistentes y un diseño altamente modular, el esfuerzo real para concebir, programar y validar un piloto institucional funcional en investigación aplicada asciende a **10 meses-persona** de ingeniería local, cifra realista sobre la cual se calcula la inversión inicial en la @sec-econ-presupuesto.
+
+## Presupuesto de la Inversión {#sec-econ-presupuesto}
+
+La @tbl-presupuesto-inversion desglosa la inversión inicial ($I_0$) necesaria para implementar y poner en marcha un nodo piloto institucional boliviano con toda su infraestructura base. Como todas las tecnologías centrales empleadas son software libre con licencia abierta, el rubro de licenciamiento asciende a **$0 USD**, cumpliendo íntegramente el Decreto Supremo N.º 3251 [@ds3251].
+
+| Rubro de Inversión Inicial ($I_0$) | Escenario Base (USD) | Equivalente (Bs) | Observación Práctica |
+|:----------------|:-----------------:|:-----------------:|:----------------|
+| **Ingeniería de Software, Especificación y Piloto** *(10 meses-persona local)* | \$13.000,00 | Bs 90.480,00 | Desarrollo, integración de formatos y primeros 4 conjuntos de datos |
+| **Auditoría de Seguridad, Pruebas y Puesta en Marcha** | \$1.800,00 | Bs 12.528,00 | Verificación criptográfica, reglas de privacidad y configuración PKI |
+| **Equipamiento Base y Dominio Institucional** | \$1.200,00 | Bs 8.352,00 | Estación de trabajo reutilizable y nombre de dominio |
+| **Licencias de Software, Bases de Datos y Motores** | \$0,00 | Bs 0,00 | 100 % Software Libre (licencias abiertas MIT / Apache 2.0) |
+| **Total Inversión Inicial ($I_0$)** | **\$16.000,00** | **Bs 111.360,00** | **Capital inicial requerido en Escenario Base** |
+
+: Consolidado de presupuesto de inversión inicial (Escenario Base, Bolivia 2026). {#tbl-presupuesto-inversion}
+
+## Evaluación Financiera {#sec-econ-financiera}
+
+### Comparación de Costos Operativos Anuales (OPEX) {#sec-econ-opex}
+
+Una vez puesto en marcha un portal de datos, el mayor impacto financiero a mediano plazo no está en la instalación inicial sino en el gasto recurrente mensual de servidores en la nube y administración técnica (*OPEX*). La @tbl-comparativa-opex compara mantener anualmente una infraestructura convencional completa (portal web pesado con servidor de base de datos, motor de búsqueda separado y conectores industriales permanentes) frente a operar un nodo **OKF/ODKF** (alojamiento estático gratuito en capa abierta `L0` más un único servidor liviano institucional para búsquedas y consultas gobernadas).
+
+| Concepto de Gasto Operativo Anual (OPEX) | Solución Tradicional en la Nube (USD/año) | Propuesta OKF / ODKF (USD/año) | Ahorro Anual Logrado |
+|:-----------------|:----------------:|:----------------:|:----------------:|
+| **Alquiler de Servidores, Bases y Conectores** | \$11.400,00 *(\$950/mes)* | \$960,00 *(\$80/mes servidor único; `L0` \$0)* | **\$10.440,00** |
+| **Administración Técnica y Mantenimiento** | \$12.000,00 *(medio tiempo especializado)* | \$3.600,00 *(curaduría automatizada ligera)* | **\$8.400,00** |
+| **Total OPEX Anual** | **\$23.400,00** *(Bs 162.864)* | **\$4.560,00** *(Bs 31.738)* | **\$18.840,00 (-80,5 %)** |
+
+: Comparativa anual de costos operativos (OPEX): pila cloud tradicional vs. ecosistema OKF/ODKF. {#tbl-comparativa-opex}
+
+### Flujo de Caja, VAN, TIR, RBC y Análisis de Sensibilidad {#sec-econ-indicadores}
+
+Con un ahorro operativo anual de **$18.840 USD** durante tres años y aplicando una tasa de descuento exigente del **12 % anual**, el valor presente de los ahorros acumulados asciende a **$45.250,50 USD**. Esto significa que, tras descontar el valor del dinero en el tiempo, el beneficio generado supera ampliamente la inversión realizada.
+
+Para comprobar que la rentabilidad no depende de condiciones artificialmente favorables, la @tbl-indicadores-financieros evalúa tres situaciones posibles: el **Escenario Base** ($I_0 = \$16.000$), un **Escenario Conservador** donde la inversión inicial sube en 75 % ($I_0 = \$28.000$ por ampliación de equipo y migración masiva de históricos), y un escenario extremo de **Estrés Combinado** donde además de costar \$28.000 iniciales, los ahorros anuales caen en 25 % (\$14.130/año).
+
+| Escenario Evaluado | Inversión $I_0$ (USD) | Valor Presente Ahorros ($12\text{ \%}$, 3 años) | **VAN ($12\text{ \%}$)** | **TIR** | **RBC** | **Recuperación (PRI simple)** |
+|:----------|:---------:|:---------:|:---------:|:---------:|:---------:|:---------:|
+| **Escenario Base** *(Piloto institucional)* | \$16.000,00 | \$45.250,50 | **+\$29.250,50** *(Bs 203.583)* | **103,85 %** | **2,83** | **0,85 años (10,2 meses)** |
+| **Escenario Conservador** *(Inversión ampliada +75 %)* | \$28.000,00 | \$45.250,50 | **+\$17.250,50** *(Bs 120.063)* | **45,39 %** | **1,62** | **1,49 años (17,9 meses)** |
+| **Estrés Combinado** *(Inversión \$28k y -25 % ahorros)* | \$28.000,00 | \$33.937,88 | **+\$5.937,88** *(Bs 41.328)* | **23,99 %** | **1,21** | **1,98 años (23,8 meses)** |
+
+: Indicadores de rentabilidad financiera y análisis de sensibilidad a 3 años ($r = 12\text{ \%}$). {#tbl-indicadores-financieros}
+
+En todos los escenarios analizados el **VAN es positivo**, la **TIR duplica o supera ampliamente la tasa mínima exigida del 12 %** y cada dólar invertido retorna entre **1,21 y 2,83 dólares** de ahorro institucional neto.
+
+## Comparación con Soluciones Comerciales {#sec-econ-comparacion}
+
+Más allá del ahorro anual directo del **80,5 %**, la @tbl-comparativa-economica contrasta las implicaciones estratégicas para una institución pública o universidad entre depender de plataformas comerciales/cloud convencionales y adoptar un ecosistema abierto basado en OKF/ODKF.
+
+| Criterio de Sostenibilidad | Plataformas Comerciales / Cloud Tradicionales | Ecosistema Abierto OKF / ODKF v0.4.1 |
+|:-----------------------|:-----------------------|:-----------------------|
+| **Modelo de Licenciamiento** | Suscripciones anuales, costos por usuario o consultoría cautiva | **100 % abierto (\$0 USD en licencias perpetuamente)** |
+| **Costo por Sumar un Nuevo Municipio o Facultad** | Requiere contratar más servidores y licencias de base de datos | **\$0 USD en nivel abierto `L0`** (archivos estándar versionables) |
+| **Independencia ante Proveedores** | Riesgo alto de quedar atado a formatos internos cerrados | **Nula dependencia**: todo reside en texto plano legible y reversible |
+| **Continuidad ante Recortes Presupuestarios** | Si se deja de pagar el servicio cloud, el portal y sus datos se apagan | **Alta resiliencia**: copias locales y repositorios preservan todo el catálogo |
+
+: Comparación estructural de sostenibilidad económica frente a soluciones comerciales y cloud tradicionales. {#tbl-comparativa-economica}
+
+## Análisis de Factibilidad {#sec-econ-factibilidad}
+
+- **Factibilidad Técnica:** verificada mediante herramientas portables ya compiladas que corren sin servidores dedicados, procesan tablas columnarmente en equipos ordinarios y superan el 100 % de las pruebas automatizadas funcionales y de seguridad.
+- **Factibilidad Operativa:** garantizada porque el investigador o analista accede a los datos mediante una única instrucción sencilla o mediante el portal visual bilingüe español/inglés, mientras las entidades publicadoras cumplen la normativa nacional (D.S. 3251, 5340 y 5468) sin contratar equipos DevOps de gran escala.
+- **Factibilidad Económica:** plenamente demostrada incluso bajo escenarios adversos ($\text{VAN} = +\$29.250{,}50\text{ USD}$ en escenario base; $+\$5.937{,}88\text{ USD}$ en estrés combinado), recuperando la inversión base en apenas **10,2 meses**.
+
+## Conclusiones del Capítulo {#sec-conclusiones-cap4}
+
+El análisis económico demuestra que **OKF/ODKF v0.4.1** es financieramente conveniente y sostenible para universidades, municipios y entidades estatales bolivianas. Frente a un costo teórico de reposición comercial superior a los $250.000 USD, su adopción piloto con **$16.000 USD** reduce el gasto operativo recurrente en un **80,5 % anual**, alcanza un **VAN positivo de +$29.250,50 USD (Bs 203.583)**, logra una **TIR de 103,85 %** y ofrece una **Relación Beneficio-Costo de 2,83**, manteniéndose rentable aun frente a fuertes variaciones de costo o ahorro.

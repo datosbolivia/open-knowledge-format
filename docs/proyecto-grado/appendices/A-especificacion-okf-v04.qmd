@@ -1,0 +1,63 @@
+# Especificación Normativa OKF/ODKF v0.4.1, SDD y Contexto W3C {#apx-especificacion}
+
+Este anexo sintetiza el mapa completo de la especificación normativa matriz **`SPEC.md`** (Partes I y II, Secciones §§1–18 y Apéndice A), el marco de Diseño Guiado por Especificación (`docs/SPECIFICATION_DRIVEN_DESIGN.md`), los invariantes de validación, el contexto semántico embebido `ns/v0.4.jsonld` y el esquema JSON Schema `schemas/okf-concept.v0.4.schema.json` en `/home/andreschirinos/Proyectos/open-knowledge-format`.
+
+## Mapa Normativo Completo de `SPEC.md` y Perfiles W3C QA SpecGL {#sec-apx-a-mapa}
+
+La @tbl-apx-spec-mapa organiza las 18 secciones y el apéndice trabajado de `SPEC.md`, indicando su perfil W3C QA SpecGL de aplicabilidad (`level-0-core`, `level-1-contracts`, `level-2-sovereign`).
+
+| Secciones de `SPEC.md` | Alcance Normativo | Perfil SpecGL |
+|:---|:---|:---:|
+| **§§1–4** *Motivation, Terminology, Bundle Structure, Concept Documents* | Contenedor Markdown UTF-8 + YAML frontmatter (`type` obligatorio), secciones convencionales (`# Definition`, `# Schema`, `# Joins`, `# Computation`) y claves de usuario preservadas. | `level-0-core` |
+| **§§5–9** *Provenance, Trust, Lifecycle, Cross-Linking, Actors, Index, Log* | Procedencia (`sources`, `usage_window`), generación/verificación (`generated`, `verified`), ciclo de vida (`status`, `stale_after`), enlaces y archivos reservados `index.md` / `log.md`. | `level-0-core` |
+| **§§10–13** *Attested Computations, Conformance, Versioning, Changes v0.1* | Declaración de cómputos reproducibles, conformidad permisiva en lectura, SemVer/Minor-Major y compatibilidad con `v0.1`–`v0.2`. | `level-0-core` |
+| **§14** *ODKF Extension: Meta-Standard Index & Tripartite Epistemology* | Separación Metadata/Paradata/Data, matriz multimodal (`nature`), contratos por referencia (`path`/`ref`), direccionamiento en 6 formas (`ResourceTriad`), `RULE-01..12`, QUDT/UCUM y `zero_microdata` (ODRL 2.2/DPV). | `level-1-contracts` |
+| **§15** *Decentralized & P2P Sovereign Network Profile (`OKF-P2P`)* | Identidad `NodeID`, direccionamiento por contenido (CID), DNS Soberano `<dataset>.<resource>@<catalog>` y perfiles extendidos por `RFC-0001`. | `level-2-sovereign` |
+| **§16** *Abstract Connector Architecture & Universal Mappings (`v0.4`)* | Puertos hexagonales, equivalencia DCAT v3 / Frictionless / Arrow / PROV-O / OpenAPI, contexto implícito W3C YAML-LD y traducción biyectiva **`W3C + _extras.<formato>`** (nativa + plugins CLI `--via`). | `level-1-contracts` |
+| **§§17–18** *Monitored Script Execution, `OKF_PROVENANCE_OUT` & `metadata.db`* | Ejecutor `okf run`, protocolo IPC JSONL, partición estricta entre configuración humana YAML (`okf.yaml`/`trust.yaml`) y almacén operacional SQLite WAL (`docs/architecture/operational-state-store.md`). | `level-1-contracts` |
+| **Apéndice A** *Worked Example: An Income Statement (`v0.1` vs. `v0.3`)* | Caso práctico completo de migración conceptual desde `v0.1` hacia `v0.3+` con cómputo atestado reproducible. | `level-0-core` |
+
+: Mapa estructural de secciones normativas de `SPEC.md` y perfiles de conformidad W3C QA SpecGL. {#tbl-apx-spec-mapa}
+
+## Cláusulas Normativas (`PE1–PE5` y `OE1–OE8`) {#sec-apx-a-clausulas}
+
+- **`PE1` (Validación de Esquemas y Contratos):** los tipos declarativos y esquemas `datapackage`/`contracts[]` deben validar formalmente frente al estándar referenciado.
+- **`PE2` (Linaje y Atribución Imprescindible):** todo recurso de conocimiento en capas gobernadas debe declarar fuentes (`sources`) y cadena de generación/verificación (`generated`, `verified`) sin escribir `verified: true` estático en el documento.
+- **`PE3` (Integridad de Archivos Reservados):** `index.md` y `log.md` deben cumplir estructura reservada; solo un `index.md` raíz con prefijo `dcat:Dataset` / `dcat:DataService` / `dcat:CatalogRecord` actúa como *Root Concept Manifest*.
+- **`PE4` (Separación Local `path:` vs. Remoto `ref:`):** todo contrato local usa ruta relativa `path:` contenida en la raíz del paquete, reservando `ref:` para URIs remotas `http(s)://`.
+- **`PE5` (Frescura y Estado de Ciclo de Vida):** conceptos con datos dinámicos o periódicos declaran `status` y ventana de vigencia `stale_after`.
+- **`OE1` (Integridad Criptográfica en Lectura):** verificación obligatoria de `data_hash_sha256` antes de procesar archivos tabulares.
+- **`OE2` (Separación Ortogonal `AuthenticityStatus` vs. `TrustTier`):** la firma `eddsa-jcs-2022` sobre `SHA-256(RFC8785(frontmatter \ signatures) + "\n" + body)` determina autenticidad matemática sin elevar automáticamente la confianza epistémica (`trust_tier`).
+- **`OE3` (Ejecución Cero-Microdatos):** bajo `policy: zero_microdata`, bloqueo automático de `SELECT *` y exigencia de agregación estadística con `min_group_size` ($k \ge 5$).
+- **`OE4`–`OE5` (Resolución Universal y Resiliencia *Offline*):** soporte uniforme de las 6 notaciones `ResourceTriad` y operación autocurativa desde caché SQLite WAL ante desconexión.
+- **`OE6` (Perímetro Anti-SSRF en Red):** restricción estricta a esquemas `http`/`https` y bloqueo de redes privadas/link-local (`169.254.0.0/16`, `fe80::/10`, RFC 1918) durante resolución TCP y redirecciones.
+- **`OE7` (Confinamiento de Rutas y Subprocesos Seguros):** prohibición de *Path Traversal* y *Zip Slip* (`..` fuera de raíz) y ejecución CLI discreta sin *shell*.
+- **`OE8` (Disciplina RFC-0002 `L1`/`L2` y Fallo Cerrado):** prohibición de SQL libre en `L1` (`403 L1_RAW_SQL_PROHIBITED`), aislamiento DuckDB en `L2` (`OE8-L2-SANDBOX`) y rechazo `HTTP 422 UNENFORCEABLE_POLICY_CONSTRAINT` ante políticas ODRL/DPV no implementadas en tiempo de ejecución.
+
+## Contexto Implícito `ns/v0.4.jsonld` y Esquema JSON Schema `v0.4` {#sec-apx-a-ns}
+
+Todo documento OKF v0.4 mapea implícitamente sus claves YAML al contexto autocontenido **`ns/v0.4.jsonld`** (`"@vocab": "urn:okf:ns:v0.4#"`) sin exigir declaraciones verbosas `@context` dentro de los archivos Markdown:
+
+```json
+{
+  "@context": {
+    "@version": 1.1,
+    "@vocab": "urn:okf:ns:v0.4#",
+    "type": "@type", "resource": "@id", "id": "@id",
+    "title": "dcterms:title", "description": "dcterms:description",
+    "license": { "@id": "dcterms:license", "@type": "@id" },
+    "tags": "dcat:keyword",
+    "skos_concepts": { "@id": "dcat:theme", "@type": "@id" },
+    "contracts": "dcterms:conformsTo",
+    "sources": { "@id": "prov:wasDerivedFrom", "@type": "@id" },
+    "generated": "prov:qualifiedGeneration", "verified": "prov:wasAttributedTo",
+    "policy": "odrl:hasPolicy", "policies": "odrl:hasPolicy",
+    "quality": "dqv:hasQualityMeasurement",
+    "stale_after": "okf:staleAfter",
+    "access_layer": "okf:accessLayer", "auth_governance": "okf:authGovernance",
+    "_extras": { "@id": "okf:extras", "@type": "@json" }
+  }
+}
+```
+
+Complementariamente, el esquema **`schemas/okf-concept.v0.4.schema.json`** (JSON Schema Draft 2020-12, `$id: urn:okf:schema:concept:v0.4`) formaliza tipos permitidos para `nature` (`tabular`, `multidimensional`, `geospatial`, `document`, `graph`, `service_api`, `model`), `status`, `access_layer` (`L0`–`L3`), `auth_governance` (`LoA-0..LoA-3`, `allow_external_llm_context`, `require_crl`), `contracts[].type` (13 tipos normativos incluyendo `frictionless`, `openapi`, `okf-cli`, `cwl`, `stac`, `dcat`, `sdmx`), `signatures[]` y el contenedor abierto `_extras` con `"additionalProperties": true` para extensibilidad declarativa.

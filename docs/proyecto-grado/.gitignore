@@ -1,0 +1,15 @@
+_output/
+*.aux
+*.log
+*.toc
+*.lof
+*.lot
+*.out
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+.quarto/
+
+/.quarto/
+**/*.quarto_ipynb
+_extensions/

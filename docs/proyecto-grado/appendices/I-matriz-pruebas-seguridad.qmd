@@ -1,0 +1,13 @@
+# Matriz de Pruebas Automatizadas y Auditoría de Seguridad {#apx-pruebas}
+
+Registro exacto de las suites automatizadas ejecutadas tras la consolidación de la línea base **`v0.4.1`** a través de los tres repositorios desacoplados del ecosistema (véase la @tbl-apx-pruebas).
+
+| Componente | Comando Exacto Verificado | Cobertura Técnica y Controles Auditados | Resultado Verificado |
+|:---|:---|:---|:---:|
+| **Go Core** (`open-knowledge-format`) | `CCACHE_DISABLE=1 go test -count=1 ./...` | 16 paquetes (`domain`, `usecases`, `cmd/okf`, `httpserver`, `netguard`, `search`, `manifests`, `engine`, `config`, `cli`, `resolvers`) · 101 `Test*`. Incluye tests DPoP, `CRLCache`, PKI pinning, `AuditEscrow`, SSRF `OE6`, *Zip Slip* `OE7`, `@param` y `L3_INDEXING_PROHIBITED`. | **100 % PASS** |
+| **Python SDK + C-ABI** (`datamesh-sdk`) | `DATAMESH_LIB_PATH=.../libdatamesh.so pytest bindings/python/tests` | 32 módulos · 195 casos de prueba: fachada 1 línea, `sql_ast.py` (`json_serialize_sql` + `lock_sandbox`), SQLite WAL, MCP `2025-03-26`, `SearchPort`, `test_rfc0002_layers_and_grants.py`, `test_v041_hardening.py` y `test_reference_integrity.py`. | **195/195 PASS** (16.68 s) |
+| **Python Fallback** (`datamesh-sdk`) | `DATAMESH_LIB_PATH=/nonexistent pytest bindings/python/tests -k "rfc0002 or v041 or reference_integrity"` | Verifica paridad pura en Python ante ausencia del binario compartido `libdatamesh.so`. | **13/13 PASS** (4.43 s) |
+| **TypeScript / WASM** (`datamesh-sdk`) | `npm run build && node --test tests/*.mjs` | Contratos `okf_v03.test.mjs` y `search_port.test.mjs`. | **10/10 PASS** |
+| **Portal Web** (`catalogo-datamesh`) | `node scripts/audit-portal.mjs` | 16 controles automatizados sobre 24 nodos bolivianos reales: conformidad YAML-LD, 6 rutas UI, neutralidad editorial, i18n (137 claves), `/llms.txt`, `/catalog.jsonld` y `/.well-known/okf.json` v0.4. | **16/16 PASS** (`0` errores) |
+
+: Matriz de ejecución reproducible de pruebas unitarias, integración, seguridad negativa e integridad referencial. {#tbl-apx-pruebas}

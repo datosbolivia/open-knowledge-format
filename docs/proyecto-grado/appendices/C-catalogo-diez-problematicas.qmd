@@ -1,0 +1,35 @@
+# Catálogo de las Diez Problemáticas Documentadas e Interoperabilidad EIF {#apx-problematicas}
+
+En `open-knowledge-format/docs/problemas/`, cada reto fundacional encontrado durante la investigación fue formalizado como una especificación autónoma de cinco secciones (planteamiento, estado del arte, solución normativa, justificación/trade-offs y bibliografía). Este catálogo sustenta directamente el recorrido evolutivo descrito en la @sec-genesis-diseno del Capítulo III.
+
+## Especificaciones de Problemáticas (`docs/problemas/01` a `10`) {#sec-apx-c-diez}
+
+La @tbl-apx-problematicas indexa cada carpeta documental dentro de `docs/problemas/` junto con los estándares teóricos de respaldo y la materialización concreta en el código fuente.
+
+| Carpeta Normativa (`docs/problemas/...`) | Problemática Abordada | Estándares y Autores Base | Implementación Resultante |
+|:-----------------|:-----------------|:-----------------|:-----------------|
+| **`01_federacion_recursiva_catalogos/`** | Federación recursiva *Catalog-of-Catalogs* evitando bucles infinitos. | W3C DCAT v3 (`dcat:Catalog`, `inCatalog`), Gaia-X Federation, DCAT-AP. | Descubrimiento recursivo con detección de ciclos y límite estricto $MAX\_DEPTH = 8$ (`discover_catalog.go`). |
+| **`02_sindicacion_y_coreferencia_datasets/`** | Múltiples catálogos referenciando un mismo dataset sin duplicarlo. | DCAT v3 (`dcat:CatalogRecord`, `foaf:primaryTopic`), `owl:sameAs`, Content-Addressing. | Separación ficha vs. contenido, enlace `owl:sameAs` y deduplicación por huella **CID SHA-256**. |
+| **`03_jerarquia_dataset_recursos_subdominios/`** | Modelado del dataset como subdominio frente a recursos estáticos y dinámicos. | DDD (*Aggregate Root* / *Bounded Context*, Evans), DCAT `Dataset` vs. `Distribution`, Arrow Flight. | `DataProductAggregate` con entidades `StaticDistribution` y `DynamicDataService` y política de caché. |
+| **`04_recursos_compuestos_archivos_anidados/`** | Acceso parcial a subarchivos dentro de paquetes comprimidos grandes (`.zip`, `.tar`). | DCAT `packageFormat`, Frictionless Multipart, RFC 3986 `#fragment`, HTTP Range RFC 7233. | Extracción selectiva en memoria (`ExtractZIPMember`, `zip_extractor.py`) y contención anti-*Zip Slip* (`OE7`). |
+| **`05_red_p2p_y_dns_soberano/`** | Tolerancia a cambios de URL mediante nombres soberanos y pares P2P. | Kademlia DHT (Maymounkov & Mazières), S/Kademlia, EPFL P2P-IR, Data Spaces Compass. | Gramática `<dataset>.<resource>@<catalog>` y `okf://` en `triad.go`, comando `okf-dig` y `RFC-0001`. |
+| **`06_contratos_datos_y_politicas_gobernanza/`** | Calidad tabular exigible y restricción automática de microdatos sensibles. | Data Contracts (Sanderson et al.), OPA/Rego, Frictionless Table Schema, $k$-anonimato (Sweeney). | Cláusula `contracts[]`, políticas `zero_microdata` ($k \ge 5$), invariantes `PE1`–`PE5`/`OE1`–`OE8` y `RFC-0002`. |
+| **`07_legibilidad_tripartita_y_catalogos_ligeros/`** | Comprensión simultánea humano/máquina/IA y publicación estática en minutos. | Patrón `llms.txt` (Howard), W3C DCAT/Frictionless, despliegue estático Git/Pages. | Generación de `/llms.txt` bilingüe, portal Astro/Obsidian y exposición gratuita `L0` sin servidores. |
+| **`08_cuerpo_markdown_traduccion_lossless_y_w3c_baseline/`** | Narrativa cognitiva y traducción bidireccional sin borrado de campos entre estándares. | W3C DCAT v3, PROV-O, SKOS, Dublin Core, YAML-LD v0.4, Context Engineering. | Contexto `ns/v0.4.jsonld`, envolvente biyectiva **`W3C + _extras`** (`knowledge_export.go`, `translator.py`). |
+| **`09_grafo_conocimiento_markdown_llm_wiki_y_mcp_semantico/`** | Memoria semántica persistente y reducción de alucinaciones en asistentes de IA. | *LLM OS & Markdown Wiki* (Karpathy), Memorial Architectures, Model Context Protocol. | Grafo conceptual en Markdown con backlinks + servidor MCP `2025-03-26` + aislamiento `okf.context_isolation`. |
+| **`10_ejecutor_scripts_linaje_background_y_sqlite/`** | Desfase entre scripts de transformación ejecutados y su documentación de linaje. | W3C PROV-O, OpenLineage, SQLite WAL (Hipp et al.), Data Contracts. | `okf run` + canal IPC `OKF_PROVENANCE_OUT` JSONL + estado persistente en SQLite WAL (`metadata.db`). |
+
+: Catálogo consolidado de las diez especificaciones de problemática en `open-knowledge-format/docs/problemas/`. {#tbl-apx-problematicas}
+
+## Correspondencia con el Marco de Interoperabilidad en Cuatro Niveles (EIF & FAIR) {#sec-apx-c-eif}
+
+Según `docs/INTEROPERABILIDAD_EN_CUATRO_NIVELES.md`, la @tbl-apx-eif agrupa las diez problemáticas dentro de las cuatro capas canónicas del Marco Europeo de Interoperabilidad [@eif2017].
+
+| Nivel EIF | Problemáticas Vinculadas | Mecanismos y Estándares Clave |
+|:-----------------------|:-----------------------|:-----------------------|
+| **1. Interoperabilidad Técnica** | Prob. 04, Prob. 05 | HTTP/HTTPS TLS 1.3, HTTP Range RFC 7233 (*zero-copy*), Kademlia DHT, C-ABI/WASM, directorio central ZIP. |
+| **2. Interoperabilidad Sintáctica** | Prob. 06, Prob. 07, Prob. 08 | Markdown UTF-8 + YAML Frontmatter, JSON Schema, Frictionless Table Schema, OpenAPI 3.1, Parquet/Arrow, `llms.txt`. |
+| **3. Interoperabilidad Semántica** | Prob. 01, Prob. 02, Prob. 03, Prob. 08, Prob. 09 | W3C YAML-LD `v0.4`, DCAT v3, PROV-O, SKOS/Wikidata, QUDT/UCUM, traducción `W3C + _extras`, MCP semántico. |
+| **4. Interoperabilidad Organizativa y Jurídica** | Prob. 06, Prob. 10 | W3C ODRL 2.2 + DPV, `zero_microdata` ($k \ge 5$), firmas `eddsa-jcs-2022`, `AuditEscrow`, PKI `firmadigital.bo` (Ley 164). |
+
+: Matriz de correspondencia entre el Marco de Interoperabilidad en Cuatro Niveles (EIF) y las diez problemáticas. {#tbl-apx-eif}

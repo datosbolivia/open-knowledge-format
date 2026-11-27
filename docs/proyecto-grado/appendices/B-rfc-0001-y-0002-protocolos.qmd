@@ -1,0 +1,37 @@
+# Protocolos Normativos RFC-0001 (P2P) y RFC-0002 (Capas L0–L3, DPoP y PKI) {#apx-rfcs}
+
+Este anexo consolida las dos especificaciones de protocolo publicadas en `open-knowledge-format/docs/rfcs/`: el diseño experimental de red distribuida (**RFC-0001**) y el protocolo normativo vigente de acceso por capas, consentimiento firmado, custodia cifrada y PKI nacional (**RFC-0002**), junto con el archivo externalizado de perfiles **`schemas/pki_profiles.yaml`**.
+
+## Síntesis de `RFC-0001`: Red Soberana P2P y DNS Soberano (`docs/rfcs/0001-p2p-sovereign-network.md`) {#sec-apx-b-rfc0001}
+
+`RFC-0001` define el perfil opcional `level-2-sovereign` para eliminar puntos únicos de falla mediante identidades de nodo basadas en llaves Ed25519 (`NodeID` compatible con libp2p) y direccionamiento inmutable por contenido (**CID SHA-256 / BLAKE3**). Establece además el protocolo de resolución **DNS Soberano** (`<dataset>.<resource>@<catalog>` y `okf://<catalog>/<dataset>/<resource>`, consultable con `okf-dig`) sobre tablas hash distribuidas **Kademlia DHT** (mapeando `SHA-256("okf:catalog:" + catalog)`), junto con seis registros criptográficos firmados (**`SOA`**, **`CAT`**, **`RES`**, **`SCH`**, **`LIN`** y **`SRV`**), transporte agnóstico por `multiaddr` (QUIC/UDP, TLS 1.3, WebSockets/WebRTC y NAT traversal ICE/STUN/Relay v2), tópicos GossipSub (`/okf/announce/<catalog>`, `/okf/revocation`, `/okf/heartbeat`) y defensa anti-Sybil exigiendo que las transferencias P2P respeten siempre la prohibición `zero_microdata`.
+
+## Matriz de Capas de Acceso `RFC-0002` (`L0`–`L3`) {#sec-apx-b-capas}
+
+La @tbl-apx-rfc0002-capas resume la matriz normativa de `docs/rfcs/0002-layered-access-and-signed-conformant-requests.md`, su nivel de garantía de identidad requerido (`LoA`), las modalidades de transporte y las reglas de gobernanza verificadas en **`v0.4.1`**.
+
+| Capa | Nombre | `LoA` Mínimo | Protocolos y Cómputo Admitido | Gobernanza y Estado en `v0.4.1` |
+|:--------------|:--------------|:--------------|:--------------|:--------------|
+| **`L0`** | *Open Static* | `LoA-0` (Anónimo) | HTTP/2–3 `GET`/`HEAD`, RFC 7233 `Range`, Git/CDN/S3, `llms.txt`, `/.well-known/okf.json`, lectura directa Parquet/ZIP. | Operativo 100 %. `allow_all`, hash `sha256` + `eddsa-jcs-2022`. |
+| **`L1`** | *Attributed & Attested* | `LoA-1+` (`github:databaseId`, `orcid`) | `POST` con `PolicyGrant` + DPoP (RFC 9449), `Content-Digest` (RFC 9530), OpenAPI, `okf-cli`, MCP `2025-03-26`. **SQL libre prohibido (`403`).** | Operativo protocolo DPoP/Grants + contratos; endpoint HTTP `/api/attest` protegido (`501`) hasta `v0.5.0`. |
+| **`L2`** | *Governed Analytics* | `LoA-2` / `LoA-3` (`did:web`, mTLS, Ciudadanía Digital, QES) | `POST /api/query` (`GET` $\rightarrow$ `405`) sobre **DuckDB AST Sandbox** (`enable_external_access=false`, $k \ge 5$) + ODRL/DPV fail-closed (`422`). | Operativo 100 % en Go y Python (`sql_ast.py`, `PolicyGrant`, `OKF-Receipt`, `AuditEscrow` WAL). |
+| **`L3`** | *Clean-Room / G2G Nominal* | `LoA-3` estricto (`firmadigital.bo` / eIDAS QES) + ACL explícita | Trabajo asíncrono aislado sin red + cifrado JWE/CMS. **Prohíbe indexado (`L3_INDEXING_PROHIBITED`) y LLMs externos (`okf.context_isolation`).** | Bloqueos `SearchPort`, `context_isolation` y `CRLCache` operativos al 100 %; `POST /api/jobs` proyectado para `v1.0.0`. |
+
+: Especificación operativa de capas RFC-0002 y su cobertura verificada en `v0.4.1`. {#tbl-apx-rfc0002-capas}
+
+Adicionalmente, la sección `§3.4` de RFC-0002 define la configuración **`auth_governance`** para custodios, permitiendo seleccionar qué métodos (`none`, `api_key`, `oauth2`, `oidc`, `ed25519`, `ssh_key`, `mtls`, `digital_signature_x509`, `document_approval`), proveedores y llaves públicas explícitas (`allowed_public_keys`) acepta el nodo, publicándose dinámicamente en `/.well-known/okf.json` y en las respuestas `HTTP 428`.
+
+## Perfiles PKI y OIDC Externalizados (`schemas/pki_profiles.yaml`) {#sec-apx-b-pki}
+
+El motor Go (`src/domain/pki.go`) evita incrustar autoridades certificadoras en código fuente externalizando los 6 perfiles X.509 (`LoA-3`, RFC 5280) y los 3 perfiles OIDC/Identidad (`LoA-1`–`LoA-2`) en `schemas/pki_profiles.yaml`, resumidos en la @tbl-apx-pki-profiles.
+
+| ID de Perfil | Autoridad / Norma | `LoA` | Anclas, CRLs/OCSP y Mecanismos Declarados |
+|:----------------|:----------------|:------------------:|:----------------|
+| **`bo-adsib-ley164`** | Firma Digital Bolivia (AGETIC / ADSIB / ATT — Ley N.º 164, D.S. 5519) | `LoA-3` | Raíces `ECRB.cacert.pem` / `ECRB.cacert2026.pem`; 3 emisoras + 3 CRL (`firmadigital_bo{,2,3}.crl`) + 3 OCSPs; 5 OIDs `1.3.6.1.4.1.41677.*` (`hardware_token`, `software`, `public_official`, `legal_entity`, `natural_person`); `require_crl: true`. |
+| **`eu-eidas-qes`** | Unión Europea eIDAS QES (ETSI EN 319 411-2) | `LoA-3` | OIDs `0.4.0.194112.1.0..2` (`natural_person`, `legal_entity`, `hardware_token`); `require_crl: true`. |
+| **`br-icp-brasil`** | ICP-Brasil (ITI) | `LoA-3` | OIDs `2.16.76.1.2.1` (software) y `2.16.76.1.2.3` (token); `require_crl: true`. |
+| **`ec-firmaec`** / **`uy-agesic`** / **`pe-reniec-dnie`** | FirmaEC Ecuador / AGESIC Uruguay / RENIEC-INDECOPI Perú | `LoA-3` | Perfiles regionales listos para anclas X.509 institucionales con verificación estricta `require_crl: true`. |
+| **`bo-ciudadania-digital`** | Ciudadanía Digital Bolivia (AGETIC — Ley N.º 1080) | `LoA-2` | OIDC (`openid`, `profile`) sobre `developer.ciudadaniadigital.bo` + **Aprobación de Documentos JSON** para consentimiento `PolicyAdhesionPayload` Paso 1 con registro cronológico. |
+| **`orcid-oidc`** / **`github-oidc`** | ORCID Académico / GitHub OIDC (`databaseId` numérico inmutable) | `LoA-1` | Autenticación federada OIDC (`/.well-known/openid-configuration`) para trazabilidad académica y comunitaria sin privilegios implícitos. |
+
+: Perfiles PKI nacionales/internacionales y proveedores OIDC externalizados en `schemas/pki_profiles.yaml`. {#tbl-apx-pki-profiles}

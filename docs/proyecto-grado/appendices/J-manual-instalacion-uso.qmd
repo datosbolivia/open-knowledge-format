@@ -1,0 +1,46 @@
+# Guía Rápida de Instalación, Despliegue y Uso Operativo {#apx-manual}
+
+Este manual operativo resume la compilación, ejecución en entorno interactivo (incluyendo `docs/GOOGLE_COLAB.md`), publicación versionada (`docs/VERSIONADO_Y_LANZAMIENTOS.md`) y despliegue institucional del ecosistema **OKF/ODKF v0.4.1**.
+
+## Compilación e Instalación de Binarios y SDKs {#sec-apx-j-install}
+
+```bash
+# 1. Compilar CLI estático okf, librería C-ABI y módulo WebAssembly (cero CGO en CLI)
+cd open-knowledge-format/src
+CGO_ENABLED=0 go build -o ../bin/okf ./cmd/okf
+go build -buildmode=c-shared -o ../bin/libdatamesh.so ./cshared
+GOOS=js GOARCH=wasm go build -o ../bin/datamesh.wasm ./wasm
+
+# 2. Instalar SDK Python en modo editable con motor DuckDB, criptografía y YAML
+cd ../../datamesh-sdk
+pip install -e ./bindings/python
+```
+
+## Validación Rápida, Consulta y Servidor HTTP/MCP {#sec-apx-j-uso}
+
+```bash
+# Validar un bundle FAIR y traducir a JSON-LD W3C v0.4
+okf validate ./bundles/air_quality_bolivia
+okf translate ./bundles/air_quality_bolivia/index.md --to w3c-jsonld
+
+# Cosechar portal CKAN institucional preservando _extras.ckan y linaje SHA-256
+okf run -target "ckan:datos_gob_bo" connectors/ckan/read_ckan.py --url https://datos.gob.bo --limit 5 --out ./bundles/cosecha/
+
+# Levantar servidor federado HTTP + RFC-0002 + MCP 2025-03-26 en puerto local
+okf serve --bundle ./bundles --addr :8080
+```
+
+En libretas analíticas (**Jupyter / Google Colab**, documentado en `docs/GOOGLE_COLAB.md`), el investigador descarga el binario estático `okf` y el paquete `datamesh`, descubre catálogos mediante `dm.discover(...)` y ejecuta consultas SQL locales en una línea (`dm.sql(...)`).
+
+## Política de Versionado Semántico (`SemVer 2.0`) y Entregas {#sec-apx-j-semver}
+
+Según `docs/VERSIONADO_Y_LANZAMIENTOS.md`, toda evolución del estándar sigue **`MAJOR.MINOR.PATCH[-PRERELEASE]`**: los incrementos *MAJOR* exigen ADR y guía de migración; los *MINOR* mantienen compatibilidad retroactiva; los *PATCH* exigen prueba automatizada de regresión. Ningún *tag* de lanzamiento (`v0.4.1`) se sobrescribe tras publicación, y la entrega oficial compila artefactos estáticos multi-arquitectura (`linux/darwin/windows`) acompañados de sumas verificables `SHA256SUMS.txt`.
+
+## Construcción del Portal Estático y Aplicación de Escritorio {#sec-apx-j-portal}
+
+```bash
+cd catalogo-datamesh
+npm install
+node scripts/audit-portal.mjs    # Auditoría normativa de 24 nodos y endpoints v0.4
+npm run build                    # Genera portal estático cero-servidor (Capa L0)
+```

@@ -1,0 +1,29 @@
+# CONCLUSIONES Y RECOMENDACIONES {#sec-cap5}
+
+## Conclusiones {#sec-conclusiones}
+
+### Conclusiones respecto a los Objetivos {#sec-conc-objetivos}
+
+Los resultados teóricos, ingenieriles y financieros obtenidos a lo largo del presente Proyecto de Grado comprueban el cumplimiento integral del Objetivo General y de cada uno de los seis Objetivos Específicos establecidos en el @sec-cap1:
+
+1.  **Respecto al diagnóstico institucional y temático (`OE-1`):** se identificaron con precisión las barreras que frenan la reutilización confiable de datos en Bolivia —ausencia de diccionarios estandarizados, pérdida de contexto al descargar archivos, temor fundado a filtrar información reservada y costos prohibitivos de plataformas extranjeras—, confirmando la pertinencia de una arquitectura híbrida liviana acorde con la normativa vigente de gobierno electrónico y firma digital (2015–2026) [@ds2514; @ds5340; @ds5519].
+2.  **Respecto a la especificación normativa (`OE-2`):** se formalizó el estándar **OKF/ODKF v0.4.1** integrando diccionarios W3C en documentos simples de texto, reglas verificables de calidad y privacidad, traducción reversible sin pérdida de atributos entre seis estándares internacionales y el protocolo progresivo de acceso por niveles (`L0` a `L3`), todo documentado en el repositorio normativo y en los anexos @apx-especificacion a @apx-estado-conectores.
+3.  **Respecto al núcleo verificador portable (`OE-3`):** se construyó la autoridad central del formato bajo una arquitectura desacoplada y sin dependencias pesadas externas, logrando compilar la misma lógica en herramienta de línea de comandos, librería compartida multi-lenguaje y módulo para navegador web, con **100 % de aprobación en 16 paquetes de pruebas automatizadas**.
+4.  **Respecto a las herramientas analíticas multi-lenguaje (`OE-4`):** se consolidó el paquete `datamesh-sdk` para Python, TypeScript/Web y R, ofreciendo consumo sencillo en una sola línea de código, motor estadístico local protegido contra evasión de privacidad, memoria persistente de trazabilidad, buscador de contenidos que excluye registros sensibles y servidor gobernado para agentes de Inteligencia Artificial, aprobando **el 100 % de sus pruebas con y sin librería nativa**.
+5.  **Respecto al portal federado (`OE-5`):** se puso en operación el catálogo web y aplicación de escritorio `catalogo-datamesh` con **24 nodos bolivianos reales**, exponiendo fichas en formato web estándar e índices legibles por máquinas e Inteligencia Artificial, superando **16 de 16 auditorías automatizadas** sin errores ni advertencias.
+6.  **Respecto a la validación técnica, de seguridad y económica (`OE-6`):** la plataforma demostró operación efectiva con cuatro casos de estudio nacionales (calidad del aire, cartografía censal, despacho eléctrico y salud académica), resistió siete familias de ataques informáticos simulados, alcanzó niveles entre **94 % y 99 %** frente a criterios ISO/IEC 25010:2023 y demostró alta rentabilidad económica.
+
+### Conclusiones Metodológicas y del Desarrollo {#sec-conc-metodologia}
+
+Articular la Metodología de Investigación en Ciencia del Diseño (DSRM) [@peffers2007] con diez problemáticas reales formalizadas previamente y cuatro fases incrementales de ingeniería evitó la improvisación habitual en desarrollos complejos. Organizar la arquitectura técnica en correspondencia con los siete niveles del Modelo OSI —manteniendo independencia respecto a los cuatro niveles jurídicos y criptográficos de acceso (`L0`–`L3`)— permitió explicar y construir un sistema claro donde cada componente puede mejorarse o sustituirse sin afectar la seguridad ni la validez de los datos publicados.
+
+### Conclusiones de la Evaluación Económica {#sec-conc-economica}
+
+La valoración objetiva mediante Puntos de Función (374 puntos ajustados), esfuerzo teórico de reposición en mercado (100,1 persona-mes bajo COCOMO II) y flujo financiero a tres años confirma que la adopción institucional del ecosistema es altamente favorable. Frente a plataformas cloud convencionales, reduce en **80,5 % los costos operativos anuales** (\$4.560 frente a \$23.400 USD/año). Con una inversión piloto real de **\$16.000 USD (Bs 111.360)**, genera un **Valor Actual Neto de +\$29.250,50 USD**, una **Tasa Interna de Retorno de 103,85 %**, recuperación en **10,2 meses** y una **Relación Beneficio-Costo de 2,83**, conservando saldo positivo incluso ante caídas severas de ingresos o incrementos de inversión.
+
+## Recomendaciones {#sec-recomendaciones}
+
+1.  **Programa piloto interinstitucional en Bolivia (Gestión 2027):** promover convenios técnicos entre universidades, entidades estratégicas productoras de estadísticas y la AGETIC para exponer catálogos federados interoperables con el portal nacional `www.gob.bo` [@ds5340], ensayando en laboratorio real certificados emitidos bajo `firmadigital.bo` y aprobación electrónica mediante Ciudadanía Digital [@ds5519].
+2.  **Avance hacia integraciones institucionales (`v0.5.0`):** habilitar de forma controlada la ejecución remota de indicadores atestados (`L1`), incorporar conectores hacia herramientas habituales de inteligencia de negocios (como Metabase o Apache Superset) y completar pruebas de sincronización en vivo con proveedores de identidad estatales.
+3.  **Consolidación de salas limpias para microdatos (`v1.0.0`):** implementar el procesamiento aislado sin acceso a red para registros altamente sensibles (`L3`), incorporar modelos matemáticos formales de privacidad diferencial y publicar una batería pública de certificación multi-lenguaje.
+4.  **Sostenibilidad y gobernanza abierta:** mantener el principio de software libre sin dependencias costosas en el núcleo central, conservar sincronizadas las pruebas de integridad entre código y documentación en cada cambio futuro, y fomentar comunidades universitarias de curaduría abierta de datos en los nueve departamentos del país.

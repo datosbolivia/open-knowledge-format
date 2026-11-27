@@ -1,0 +1,135 @@
+---
+title: "DISEÑO E IMPLEMENTACIÓN DEL FORMATO DE CONOCIMIENTO ABIERTO FEDERADO ORIENTADO A DATOS"
+shorttitle: "OKF / ODKF: Conocimiento Abierto Federado"
+author:
+  - name: "Andres Humberto Chirinos Lizondo"
+    corresponding: true
+    email: "ahchirinos-es@udabol.edu.bo"
+    affiliations:
+      - name: "Universidad de Aquino Bolivia (UDABOL)"
+        department: "Facultad de Ciencia y Tecnología — Carrera de Ingeniería de Sistemas"
+        city: "La Paz"
+        country: "Bolivia"
+documentmode: thesis
+thesis:
+  type: "Proyecto de Grado"
+  submitted-to: "la Facultad de Ciencia y Tecnología, Carrera de Ingeniería de Sistemas — Universidad de Aquino Bolivia (UDABOL)"
+  degree: "Licenciatura en Ingeniería de Sistemas"
+  date: "La Paz - Bolivia, 2026"
+  copyright: 2026
+  dedication: |
+    A mi familia, por su apoyo incondicional en cada etapa de este camino formativo, y a la comunidad académica, cívica y tecnológica boliviana que trabaja por un conocimiento abierto, transparente y soberano.
+  acknowledgments: |
+    Expreso mi profundo agradecimiento al Ing. Douglas Ismael Rodríguez Zabalaga por su tutela, exigencia metodológica y guía permanente durante el desarrollo de este Proyecto de Grado, así como a los docentes de la Carrera de Ingeniería de Sistemas de la Universidad de Aquino Bolivia (UDABOL) por su formación académica.
+  committee:
+    - name: "Ing. Douglas Ismael Rodríguez Zabalaga"
+      role: "Tutor de Proyecto de Grado"
+      affiliation: "Carrera de Ingeniería de Sistemas — UDABOL"
+abstract: |
+  En Bolivia, gran parte de la información pública, científica y territorial generada por instituciones estatales, municipios y universidades permanece fragmentada en portales incompatibles, archivos sueltos o documentos estáticos difíciles de verificar y reutilizar. Cuando un investigador, periodista o entidad pública intenta cruzar cifras de distintas fuentes, enfrenta dos problemas recurrentes: por un lado, los archivos carecen de explicaciones claras sobre qué significa cada columna y quién certifica su autenticidad; por otro, las alternativas tecnológicas empleadas en consorcios internacionales (como Gaia-X o las redes europeas de datos) exigen servidores costosos y personal técnico especializado fuera del alcance presupuestario de la mayoría de las entidades locales.
+
+  Frente a esa brecha, el presente Proyecto de Grado diseña, especifica e implementa el **Formato de Conocimiento Abierto Federado Orientado a Datos (OKF/ODKF v0.4.1)**: un contenedor abierto y portátil que reúne en un mismo paquete comprensible para personas, sistemas informáticos y asistentes de Inteligencia Artificial los datos, su contexto explicativo, reglas automáticas de privacidad y sellos digitales de autenticidad verificable. La propuesta sigue la Metodología de Investigación en Ciencia del Diseño (DSRM) articulada con un ciclo de ingeniería en cuatro fases y doce anexos normativos derivados de la especificación del proyecto (`open-knowledge-format`). La solución se materializó en tres componentes desacoplados: (1) un núcleo normativo ligero y portátil, (2) una caja de herramientas analítica multi-lenguaje con motor de consultas locales, buscador y controles de privacidad que impiden la exposición de datos personales o confidenciales, y (3) un portal federado de consulta con 24 nodos bolivianos reales de prueba.
+
+  Las evaluaciones automatizadas en todos los componentes alcanzaron el 100 % de aprobación en pruebas funcionales y de seguridad. Asimismo, la evaluación económica demuestra que operar un nodo institucional bajo este modelo reduce en 80,5 % los costos operativos anuales respecto a plataformas tradicionales en la nube ($4.560 frente a $23.400 USD por año), generando a tres años un Valor Actual Neto (VAN) de +$29.250,50 USD, una Tasa Interna de Retorno (TIR) de 103,85 % y una Relación Beneficio-Costo (RBC) de 2,83, manteniendo rentabilidad positiva incluso en escenarios financieros adversos.
+
+  **Abstract:** Public, scientific, and territorial data in Bolivia often remains scattered across incompatible web portals and static files lacking semantic context, verifiable provenance, and privacy safeguards. Meanwhile, heavyweight industrial data-space architectures demand cloud infrastructure and operational budgets beyond the reach of local universities, municipalities, and public institutions. This undergraduate thesis designs, specifies, and implements the Federated Open Data Knowledge Format (OKF/ODKF v0.4.1), an open and portable container uniting datasets, human-readable documentation, machine-actionable privacy rules, and verifiable digital authenticity across a decentralized tripartite ecosystem: a portable core specification and engine (`open-knowledge-format`), a polyglot analytical toolkit (`datamesh-sdk`), and a federated web catalog (`catalogo-datamesh`) hosting 24 real Bolivian knowledge nodes. Following Design Science Research Methodology (DSRM) and a four-phase engineering lifecycle anchored to official specification documents, all automated functional and security test suites achieve 100% pass rates. Economic modeling demonstrates an 80.5% annual operating cost reduction compared to conventional cloud stacks ($4,560 vs. $23,400 USD/year), yielding a 3-year Net Present Value (NPV) of +$29,250.50 USD, an Internal Rate of Return (IRR) of 103.85%, and a Benefit-Cost Ratio (BCR) of 2.83.
+keywords:
+  - Formato de Conocimiento Abierto
+  - OKF / ODKF
+  - Datos Abiertos Federados
+  - Interoperabilidad Semántica
+  - Gobierno Digital en Bolivia
+  - Privacidad Estadística
+  - Firma Digital
+  - Inteligencia Artificial Gobernada
+  - Metodología DSRM
+  - Modelo OSI
+
+lang: es
+language:
+  citation-last-author-separator: "y"
+  citation-masked-author: "Autor Enmascarado"
+  citation-masked-title: "Título Enmascarado"
+  citation-masked-date: "s.f."
+  email: "Correo electrónico"
+  figure-table-note: "Nota"
+  section-title-abstract: "RESUMEN EJECUTIVO"
+  section-title-references: "BIBLIOGRAFÍA"
+  section-title-appendices: "ANEXOS"
+  crossref-apx-prefix: "Anexo"
+  thesis-article: ""
+  thesis-submitted-to: "Presentado a"
+  thesis-fulfillment: "Proyecto de Grado para optar al Título de"
+  thesis-requirements: "en la Carrera de Ingeniería de Sistemas — Grado de"
+  thesis-by: "Postulante:"
+  thesis-committee: "Tutoría y Comité Académico:"
+  thesis-copyright: "Derechos de Autor"
+  thesis-copyright-by: "por"
+  thesis-rights-reserved: "Todos los Derechos Reservados — Licencia Abierta MIT / CC-BY 4.0"
+  thesis-abstract: "RESUMEN EJECUTIVO"
+  thesis-dedication: "DEDICATORIA"
+  thesis-acknowledgments: "AGRADECIMIENTOS"
+  thesis-contents: "TABLA DE CONTENIDO"
+  thesis-page-column: "Página"
+  thesis-chapter-label: "CAPÍTULO"
+  thesis-chapter-column: "CAPÍTULO"
+  thesis-appendices: "ANEXOS"
+  thesis-list-of-figures: "ÍNDICE DE FIGURAS"
+  thesis-list-of-tables: "ÍNDICE DE TABLAS"
+
+bibliography: references.bib
+number-sections: true
+number-depth: 3
+toc: true
+toc-depth: 3
+lof: true
+lot: true
+floatsintext: true
+
+format:
+  apaquarto-html:
+    toc: true
+  apaquarto-docx: default
+  apaquarto-pdf:
+    keep-tex: false
+  apaquarto-typst: default
+---
+
+{{< include chapters/01-generalidades.qmd >}}
+
+{{< include chapters/02-marco-teorico.qmd >}}
+
+{{< include chapters/03-marco-practico.qmd >}}
+
+{{< include chapters/04-analisis-economico.qmd >}}
+
+{{< include chapters/05-conclusiones.qmd >}}
+
+# BIBLIOGRAFÍA {#sec-bibliografia .unnumbered}
+
+::: {#refs}
+:::
+
+{{< include appendices/A-especificacion-okf-v04.qmd >}}
+
+{{< include appendices/B-rfc-0001-y-0002-protocolos.qmd >}}
+
+{{< include appendices/C-catalogo-diez-problematicas.qmd >}}
+
+{{< include appendices/D-estado-operacional-y-conectores.qmd >}}
+
+{{< include appendices/E-catalogo-casos-uso.qmd >}}
+
+{{< include appendices/F-registro-adrs.qmd >}}
+
+{{< include appendices/G-puertos-api-mcp.qmd >}}
+
+{{< include appendices/H-bundles-fair-bolivia.qmd >}}
+
+{{< include appendices/I-matriz-pruebas-seguridad.qmd >}}
+
+{{< include appendices/J-manual-instalacion-uso.qmd >}}
+
+{{< include appendices/K-memorias-calculo-economico.qmd >}}
+
+{{< include appendices/L-glosario-siglas.qmd >}}

@@ -224,8 +224,11 @@ func (s *FileGovernanceStore) ConsumeGrant(_ context.Context, grantID string, re
 	if grant.UsedQueries >= grant.MaxQueries {
 		return nil, domain.ErrPolicyConsentRequired
 	}
-	if grant.ResourceURI != "" && strings.TrimSpace(resourceURI) != "" && grant.ResourceURI != strings.TrimSpace(resourceURI) {
+	if grant.ResourceURI != "" && grant.ResourceURI != strings.TrimSpace(resourceURI) {
 		return nil, fmt.Errorf("%w: grant bound to resource '%s', cannot access '%s'", domain.ErrCustodianACLDenied, grant.ResourceURI, resourceURI)
+	}
+	if !domain.AccessLayerMeets(grant.AccessLayer, requiredLayer) {
+		return nil, fmt.Errorf("%w: grant issued for %s cannot be used for %s", domain.ErrInsufficientLoA, grant.AccessLayer, requiredLayer)
 	}
 	if !domain.MeetsLoA(grant.LoA, domain.RequiredLoAForLayer(requiredLayer)) {
 		return nil, domain.ErrInsufficientLoA

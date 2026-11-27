@@ -1,0 +1,25 @@
+# Contratos de Puertos Hexagonales, C-ABI, API HTTP y MCP `2025-03-26` {#apx-puertos-mcp}
+
+## Puertos Hexagonales del Ecosistema {#sec-apx-g-puertos}
+
+El núcleo canónico Go (`open-knowledge-format/src/ports`) define interfaces desacopladas para garantizar la inversión de dependencias entre el dominio normativo y los adaptadores externos:
+
+- **Puertos Primarios (`inbound` — 11 interfaces):** `BundleInitPort`, `BundleAddPort`, `BundleLinkPort`, `BundleIndexPort`, `BundleValidatePort`, `BundleAuditPort`, `BundleGraphPort`, `BundleVisualizePort`, `CatalogDiscoveryPort`, `DataProductQueryPort`, `AttestedComputationPort`.
+- **Puertos Secundarios (`outbound` — 12 interfaces):** `StoragePort`, `CatalogResolverPort`, `DataProductResolverPort`, `QueryEnginePort`, `TrustVerifierPort`, `FormatTranslatorPort`, `GovernanceStorePort`, `CustodianACLPort`, `LocalSignerPort`, `PKIVerifierPort`, `SearchPort`, `InteractionPort`.
+- **Puentes Binarios Multi-Lenguaje (`datamesh-sdk`):** `cshared/exports.go` genera `libdatamesh.so` y `libdatamesh.h` consumidos vía `ctypes` en Python (`go_bridge.py`) y wrappers de línea de comandos en R; `wasm/main_wasm.go` compila `datamesh.wasm` consumido en TypeScript/JavaScript y navegadores sin servidor.
+
+## Superficie de Endpoints HTTP/REST y MCP `2025-03-26` {#sec-apx-g-endpoints}
+
+La @tbl-apx-endpoints documenta los endpoints HTTP/REST y JSON-RPC expuestos de manera simétrica tanto por el servidor nativo Go (`httpserver`) como por el runtime concurrente en Python (`ThreadingHTTPServer` + `mcp_server.py`).
+
+| Endpoint | Capa RFC-0002 | Contrato / Comportamiento Normativo Verificado |
+|:---|:---:|:---|
+| `GET /.well-known/okf.json` | `L0` | Manifiesto de descubrimiento (`RFC 8615` + `schema_version: 0.4.0`), capas soportadas y `auth_governance`. |
+| `GET /llms.txt` / `/catalog.jsonld` | `L0` | Divulgación progresiva para LLMs y grafo W3C DCAT v3 con negociación `Accept: application/ld+json`. |
+| `POST /okf/v1/grants` | `L1`–`L3` | Paso 1 RFC-0002: valida adhesión firmada JCS, `LoA`, `CRLCache`, `CustodianACL`; devuelve `PolicyGrant` (`201`) con `cnf.jkt`. |
+| `POST /api/query` (`GET` $\rightarrow$ `405`) | `L2` | Paso 2 RFC-0002: verifica DPoP `RFC 9449` + `jti` + `Content-Digest` (`RFC 9530`) + AST DuckDB ($k \ge 5$); retorna `OKF-Receipt` + `AuditEscrow`. |
+| `POST /api/attest` | `L1` | Respuesta protegida `HTTP 501 L1_ATTEST_NOT_ENABLED` en `v0.4.1` (cómputo atestado HTTP proyectado a `v0.5.0`). |
+| `POST /api/search` | `L0`–`L2` | Búsqueda facetada vía `SearchPort` (Typesense / SQLite FTS5). Rechaza `L3` (*fail-closed* `L3_INDEXING_PROHIBITED`). |
+| `POST` / `GET /mcp` | `L1`–`L2` | MCP `2025-03-26` Streamable HTTP con `Mcp-Session-Id`, SSE, validación de `Origin`, `elicitation/create` y `okf.context_isolation`. |
+
+: Superficie de endpoints HTTP/MCP verificada en Go `httpserver` y Python `server.py`. {#tbl-apx-endpoints}

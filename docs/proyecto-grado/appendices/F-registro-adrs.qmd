@@ -1,0 +1,15 @@
+# Registro de Decisiones Arquitectónicas (`ADR 0001`–`0034`) {#apx-adrs}
+
+El ecosistema documenta formalmente **34 Registros de Decisiones Arquitectónicas (ADRs)** en `datamesh-sdk/docs/decisions/`, complementados por el historial normativo `open-knowledge-format/docs/log.md` y la hoja de ruta `ROADMAP.md`. La @tbl-apx-adrs recoge los hitos decisionales más influyentes en la configuración técnica de **`v0.4.1`**.
+
+| ADR | Título / Decisión Arquitectónica | Impacto Directo en `v0.4.1` |
+|:---:|:---|:---|
+| **0001–0005** | Arquitectura Hexagonal, núcleo Go C-ABI (`libdatamesh`), DuckDB embebido y fachada de 1 línea `import datamesh`. | Aislamiento total de dominio (`Ports & Adapters`), portabilidad binaria y ergonomía inmediata para analistas. |
+| **0006–0011** | Traducción semántica, resolución remoto-primero, caché LRU + memoria operacional SQLite WAL `metadata.db`. | Resiliencia *offline* (`OE5`), prevención de corrupción ante concurrencia (`PRAGMA busy_timeout=5000`) y auto-sanación. |
+| **0012–0017** | Validación normativa (`PE1`–`PE5`/`OE1`–`OE8`), linaje `OKF_PROVENANCE_OUT`, ZIP selectivo `#fragment` y grafos upstream/downstream. | Cero descargas innecesarias en archivos ZIP comprimidos y linaje verificable entre ejecución real y `log.md`. |
+| **0018–0023** | Cómputo atestado, evolución SemVer (`okf diff`), aliner semántico `skos:exactMatch`, firmas `eddsa-jcs-2022` y guardas `OE6`/`OE7`. | Previene explosiones cartesianas en *joins*, bloquea SSRF (`169.254.169.254`) y elimina falsificaciones en rutas ZIP/disco. |
+| **0024–0030** | Políticas ODRL/DPV `zero_microdata`, puente `--via`, servidor MCP, extracción C-ABI hacia Rust/Python/TS/R y portal Astro/Electron. | Gobernanza *fail-closed* de microdatos, interoperabilidad con asistentes IA y portal ciudadano estático federado. |
+| **0031–0033** | Endurecimiento OKF v0.3 (`SPEC.md` SSOT), contexto implícito W3C YAML-LD v0.4 (`urn:okf:ns:v0.4#`) y traducción biyectiva **`W3C + _extras`**. | Elimina deriva documental y garantiza migración ida y vuelta sin pérdida de metadatos entre seis estándares internacionales. |
+| **0034** | Gobernanza de identidad enchufable (`auth_governance`), acceso por capas **RFC-0002** (`L0`–`L3`), DPoP `RFC 9449`, `AuditEscrow`, PKI `firmadigital.bo` y `SearchPort`. | Consolida seguridad *Zero-Trust* sin servidor obligatorio en `L0`, sin fatiga de PIN en `L1`–`L3`, ni indexación indebida de microdatos `L3`. |
+
+: Selección de Decisiones Arquitectónicas clave registradas entre `ADR 0001` y `ADR 0034`. {#tbl-apx-adrs}

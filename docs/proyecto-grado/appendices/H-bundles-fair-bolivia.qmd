@@ -1,0 +1,19 @@
+# Evidencia Empírica: Bundles FAIR Bolivianos y 24 Nodos Federados {#apx-bundles-fair}
+
+## Paquetes Canónicos en `open-knowledge-format/bundles/` {#sec-apx-h-bundles}
+
+El repositorio normativo aloja ocho paquetes reales bajo `bundles/`, de los cuales cuatro constituyen casos de estudio FAIR bolivianos sometidos a validación integral `v0.4.1`, resumidos en la @tbl-apx-bundles.
+
+| Bundle (`bundles/...`) | Dominio y Naturaleza | Mecanismos Empíricos Demostrados |
+|:---|:---|:---|
+| **`air_quality_bolivia`** | Monitoreo ambiental atmosférico PM2.5 / PM10 en ciudades de Bolivia (`tabular`). | Lectura columnar *zero-copy* sobre Parquet/CSV, esquemas Frictionless, anclajes SKOS/Wikidata y unidades UCUM (`ug/m3`). |
+| **`censo_2024_cartografia`** | Cartografía estadística territorial de Bolivia (`geospatial` / archivo compuesto). | Direccionamiento compuesto `#fragment` sobre archivos empaquetados, caja envolvente WGS84 y reglas de reserva estadística. |
+| **`cndc_despacho_electrico`** | Despacho eléctrico y generación del Sistema Interconectado Nacional (`dynamic` / `tabular`). | Contratos `dcat:DataService`, ventana de frescura `stale_after` y trazabilidad de procedencia `PROV-O`. |
+| **`udabol_salud_syndicated`** | Vigilancia epidemiológica universitaria sindicada (`tabular` / sindicado). | Sindicación Many-to-Many (`owl:sameAs`), políticas `zero_microdata` ($k \ge 5$) y agregaciones seguras DuckDB AST. |
+| **`acme_retail` / `crypto_bitcoin` / `ga4` / `stackoverflow`** | Bancos de referencia de cómputos atestados, finanzas y software (`bundles/`). | Cómputos reproducibles `§10`, evolución SemVer `okf diff`, grafos enlazados y referencia comparativa multi-dominio. |
+
+: Paquetes de validación reales almacenados en `open-knowledge-format/bundles/`. {#tbl-apx-bundles}
+
+## Catálogo Federado de 24 Nodos Bolivianos (`catalogo-datamesh/knowledge/nodes/`) {#sec-apx-h-nodos}
+
+El portal soberano **`catalogo-datamesh`** (Astro 5.4.2 + Electron 35) federa **24 nodos bolivianos reales** en producción estática, cubriendo estadísticas oficiales del **INE** (Censo Nacional 2024, proyecciones demográficas, IPC, pobreza, comercio exterior), series semanales monetarias del **BCB**, presupuesto general y deuda pública del **MEFP**, datos del sector eléctrico (**CNDC**), hidrocarburos (**ANH**), geografía espacial (**GeoBolivia**), monitoreo atmosférico (**Red MoniCA / calidad del aire**), datos electorales del **OEP**, sistema bancario (**ASFI**) y Ministerio Público. Los 24 nodos superaron la auditoría integral `audit-portal.mjs` exponiendo navegación en grafo tipo Obsidian, soporte bilingüe (137 claves ES/EN verificadas), `/llms.txt` y `/catalog.jsonld` compatible con cosecha automática `W3C DCAT v3`.

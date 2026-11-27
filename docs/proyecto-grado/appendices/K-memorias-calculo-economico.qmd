@@ -1,0 +1,21 @@
+# Memorias de Cálculo Económico-Financiero {#apx-economia}
+
+## Parametrización IFPUG y COCOMO II {#sec-apx-k-param}
+
+- **Dimensionamiento IFPUG:** $299\text{ UFP} \times \text{VAF}(1{,}25) = \mathbf{373{,}75 \approx 374\text{ AFP}}$, donde $\text{VAF} = 0{,}65 + 0{,}01 \times \sum \text{TDI}(60)$.
+- **Tamaño equivalente COCOMO II:** $\text{Size}_{\text{eq}} = 20{,}12 + (0{,}40 \times 38{,}07) = \mathbf{35{,}35\text{ KSLOC}}$; exponente $E = 0{,}91 + 0{,}01 \times 12{,}80 = \mathbf{1{,}038}$; multiplicadores $\prod EM_i = 0{,}84 \implies PM = \mathbf{100{,}1\text{ persona-mes}}$.
+
+## Flujo de Caja Incremental Descontado (3 Años, $r = 12\text{ \%}$) {#sec-apx-k-flujo}
+
+La @tbl-apx-flujo detalla año por año los ingresos por ahorro operativo ($F_t = \$23.400 - \$4.560 = \$18.840\text{ USD/año}$), los factores de descuento y el flujo acumulado que fundamentan el **VAN (+\$29.250,50 USD / Bs 203.583)**, la **TIR (103,85 %)**, la **RBC (2,83)** y el período de recuperación (**0,85 años / 10,2 meses**) reportados en el @sec-cap4.
+
+| Año ($t$) | Inversión $I_0$ (USD) | Ahorro OPEX Anual $F_t$ (USD) | Factor $(1{,}12)^{-t}$ | Flujo Descontado $VP_t$ (USD) | Flujo Descontado Acumulado (USD) |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| **0** | $-\$16.000{,}00$ | \$0,00 | 1,0000 | $-\$16.000{,}00$ | $-\$16.000{,}00$ |
+| **1** | \$0,00 | $+\$18.840{,}00$ | 0,8929 | $+\$16.821{,}43$ | $+\$821{,}43$ |
+| **2** | \$0,00 | $+\$18.840{,}00$ | 0,7972 | $+\$15.019{,}13$ | $+\$15.840{,}56$ |
+| **3** | \$0,00 | $+\$18.840{,}00$ | 0,7118 | $+\$13.409{,}94$ | **+\$29.250,50** |
+
+: Flujo de caja descontado a 3 años del escenario base institucional ($r = 12\text{ \%}$, 6,96 Bs/USD). {#tbl-apx-flujo}
+
+Bajo sensibilidad en **Escenario Conservador** ($I_0 = \$28.000{,}00$, $F_t = \$18.840{,}00$), se obtiene $\text{VAN} = +\$17.250{,}50\text{ USD}$, $\text{TIR} = 45{,}39\text{ \%}$, $\text{RBC} = 1{,}62$ y recuperación en $1{,}49\text{ años}$. Bajo **Estrés Combinado** ($I_0 = \$28.000{,}00$, $-25\text{ \%}$ ahorro $\implies F_t = \$14.130{,}00$), se mantiene $\text{VP}(\text{Beneficios}) = \$33.937{,}88\text{ USD}$, $\text{VAN} = +\$5.937{,}88\text{ USD}$, $\text{TIR} = 23{,}99\text{ \%} > 12\text{ \%}$ y $\text{RBC} = 1{,}21$.

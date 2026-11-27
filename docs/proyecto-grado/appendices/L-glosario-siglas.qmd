@@ -1,0 +1,31 @@
+# Glosario de Términos y Siglas en Lenguaje Claro {#apx-glosario}
+
+Para facilitar la lectura del Proyecto de Grado a profesionales de áreas jurídicas, económicas, científicas o administrativas no familiarizados con todas las abreviaturas informáticas, la @tbl-apx-glosario traduce y explica cada término en lenguaje cotidiano.
+
+| Sigla o Término | Significado Completo | Explicación Sencilla para Lectores no Técnicos |
+|:---|:---|:---|
+| **AGETIC / ADSIB** | Agencia de Gobierno Electrónico / Agencia para el Desarrollo de la Sociedad de la Información | Entidades públicas de Bolivia rectoras de gobierno digital y firma digital estatal (`firmadigital.bo`). |
+| **API** | *Application Programming Interface* | "Ventanilla" automática mediante la cual dos programas informáticos intercambian información de forma ordenada. |
+| **AST (`json_serialize_sql`)** | *Abstract Syntax Tree* (Árbol de Sintaxis Abstracta) | Desglose estructural exacto de una consulta SQL antes de ejecutarla, permitiendo impedir trampas o fugas de datos privados. |
+| **`AuditEscrow`** | Bóveda de Custodia para Auditoría | Registro cifrado que guarda quién autorizó consultar un dato protegido, de modo que solo un juez o contralor autorizado pueda abrirlo ante controversia. |
+| **Bundle** | Paquete de Conocimiento | Carpeta digital portátil que junta una tabla de datos, su explicación humana, sus reglas de privacidad y su sello de firma digital. |
+| **C-ABI / WASM** | Interfaz Binaria C / WebAssembly | Mecanismos que permiten reutilizar un mismo programa central rápido desde Python, R o directamente dentro de un navegador web. |
+| **CRL / OCSP** | Lista de Certificados Revocados / Protocolo de Estado en Línea | Listados oficiales que informan si una firma digital fue anulada o caducó antes de su vencimiento. |
+| **DCAT / SKOS / PROV-O** | Estándares del consorcio mundial W3C | Diccionarios universales para describir catálogos (`DCAT`), conceptos equivalentes (`SKOS`) y origen o historia del dato (`PROV-O`). |
+| **DPoP (RFC 9449)** | *Demonstrating Proof-of-Possession* | Prueba criptográfica que impide que un pase temporal robado sea usado desde otra computadora. |
+| **DSRM** | *Design Science Research Methodology* | Metodología científica utilizada en ingeniería para diseñar, construir y demostrar que un sistema nuevo resuelve un problema real. |
+| **DuckDB / Parquet** | Motor Analítico Columnar y Formato Columnar | Herramientas modernas capaces de analizar millones de filas rápidamente leyendo solo las columnas necesarias desde un equipo común. |
+| **`eddsa-jcs-2022` / SHA-256** | Firma Digital Canónica / Huella Digital | Sello matemático incorruptible que prueba quién publicó un archivo y detecta si alguien cambió una sola coma después de firmarlo. |
+| **FAIR** | *Findable, Accessible, Interoperable, Reusable* | Cuatro cualidades internacionales que garantizan que un dato se pueda encontrar, abrir, cruzar y reutilizar fácilmente. |
+| **HTTP `428`** | *Precondition Required* | Respuesta automática del servidor que detiene una consulta protegida y pide que primero el usuario apruebe las condiciones legales de uso. |
+| **`k`-anonimato ($k \ge 5$)** | Privacidad por tamaño mínimo de grupo | Regla matemática que bloquea cualquier estadística que muestre grupos menores a cinco personas, evitando identificar individuos en un censo o encuesta. |
+| **`L0`–`L3` (RFC-0002)** | Capas Progresivas de Acceso | Cuatro niveles de cuidado de la información: abierto gratuito (`L0`), atestado (`L1`), estadísticas protegidas (`L2`) y datos nominales reservados (`L3`). |
+| **MCP (`2025-03-26`)** | *Model Context Protocol* | Puente estándar que conecta asistentes de Inteligencia Artificial con datos reales bajo confirmación humana y sin exponer secretos. |
+| **ODRL / DPV** | Lenguaje de Derechos Digitales / Vocabulario de Privacidad | Estándares W3C que expresan permisos, prohibiciones y finalidad legal de uso en formato comprensible por máquinas. |
+| **OKF / ODKF** | *Open Knowledge Format / Open Data Knowledge Format* | Estándar abierto diseñado en este Proyecto de Grado para empaquetar, verificar y compartir datos federados con su contexto. |
+| **PIGE / PISLEA** | Planes Estatales de Gobierno Electrónico y Software Libre | Políticas oficiales del Estado boliviano para modernizar entidades públicas usando estándares abiertos sin ataduras comerciales. |
+| **PKI / Ciudadanía Digital** | Infraestructura de Llaves Públicas | Sistema nacional que respalda certificados de firma digital (`firmadigital.bo`) y aprobación electrónica ciudadana (Ley N.º 1080). |
+| **SearchPort** | Puerto de Búsqueda Facetada | Conector intercambiable de buscadores rápidos que indexa catálogos públicos y prohíbe estrictamente indexar datos reservados `L3`. |
+| **VAN / TIR / RBC** | Indicadores Financieros de Evaluación | Miden cuánto valor neto genera un proyecto en dólares de hoy (`VAN`), su rentabilidad anual (`TIR`) y el retorno por dólar invertido (`RBC`). |
+
+: Glosario de siglas, acrónimos y conceptos clave explicados para lectura interdisciplinaria. {#tbl-apx-glosario}

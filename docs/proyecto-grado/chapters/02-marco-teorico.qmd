@@ -1,0 +1,111 @@
+# MARCO TEÓRICO {#sec-cap2}
+
+## Marco Teórico Conceptual {#sec-marco-conceptual}
+
+Para comprender las decisiones que sustentan el estándar **OKF/ODKF v0.4.1**, este capítulo presenta de forma clara y progresiva los fundamentos conceptuales, comparativos y jurídicos sobre los cuales se construye la solución, reservando los detalles técnicos de programación y protocolos para el @sec-cap3 y los anexos especializados.
+
+### Datos Abiertos, Principios FAIR, Data Mesh y Espacios de Datos {#sec-teoria-datos}
+
+Publicar archivos en internet no basta para generar conocimiento reutilizable. Para que la información sirva realmente a la ciencia y a la ciudadanía debe cumplir los **Principios FAIR**, formulados internacionalmente para asegurar que todo conjunto de datos sea **Localizable, Accesible, Interoperable y Reutilizable** (*Findable, Accessible, Interoperable, Reusable*) [@wilkinson2016]. Usando una analogía sencilla, publicar tablas sueltas en internet equivale a apilar libros sin portada en un depósito; aplicar los principios FAIR equivale a dotar a cada libro de una ficha catalográfica universal con autor, tema, idioma, fecha y reglas claras de préstamo. En el ámbito gubernamental, el *Marco Europeo de Interoperabilidad (EIF)* [@eif2017] complementa esta visión al exigir compatibilidad en cuatro planos: técnica, sintáctica, semántica y organizativa/jurídica.
+
+Durante décadas, las organizaciones intentaron ordenar sus datos copiándolos todos a un gran almacén central. Ese enfoque generó cuellos de botella y rápidamente quedó desactualizado. Como alternativa surgió la arquitectura **Data Mesh** (malla de datos) [@dehghani2022], que propone un cambio de paradigma: en lugar de mover todos los datos a un solo servidor central, cada institución conserva y cuida su propia información tratándola como un *producto de datos* bien documentado y responsable, mientras una red común permite descubrirlos y combinarlos.
+
+Para garantizar que esa compartición respete la soberanía y la ley, nacieron los **Espacios de Datos** [@idsa2022; @gaiax2022] y los **Contratos de Datos** (*Data Contracts*) [@sanderson2025]. Un contrato de datos cumple en el mundo digital un rol semejante al de un contrato escrito entre proveedor y cliente: fija de antemano qué columnas contiene una tabla, qué tipo de valores acepta cada campo, con qué frecuencia se actualiza y qué restricciones legales rigen su uso [@meyer1992].
+
+### Web Semántica y Estándares Abiertos W3C {#sec-teoria-w3c}
+
+Uno de los mayores obstáculos al cruzar estadísticas de distintas instituciones es la ambigüedad del lenguaje: una entidad llama `cod_depto` a lo que otra denomina `departamento`, y una mide la contaminación ambiental en microgramos por metro cúbico mientras otra la expresa en miligramos. La **Web Semántica**, impulsada por el consorcio mundial W3C, resuelve este problema mediante diccionarios compartidos e identificadores universales únicos.
+
+El ecosistema propuesto articula cinco estándares W3C reconocidos mundialmente, sin obligar al publicador a escribir códigos complicados en sus documentos cotidianos:
+
+- **DCAT v3** [@w3cdcat3]: describe catálogos, conjuntos de datos y sus distintos archivos o servicios disponibles.
+- **YAML-LD / JSON-LD 1.1** [@w3cyamlld; @w3cjsonld11]: permite que un archivo de texto fácil de leer para cualquier persona sea interpretado automáticamente por software como un grafo semántico estructurado.
+- **SKOS** [@w3cskos] y **QUDT/UCUM** [@hodgson2014; @schadow2009]: enlazan cada variable y unidad de medida con conceptos estandarizados (por ejemplo, Wikidata o unidades internacionales del Sistema Métrico).
+- **PROV-O** [@w3cprovo]: registra el *linaje o trazabilidad* completo —de qué fuentes proviene un resultado, quién lo procesó y cuándo fue verificado—, mientras **DQV** [@w3cdqv] documenta métricas de calidad y vigencia.
+- **ODRL 2.2** [@w3codrl22] y **DPV 2.0** [@w3cdpv20]: expresan en formato legible por máquina los permisos, prohibiciones, finalidades legítimas y deberes legales de privacidad asociados a cada recurso.
+
+Adicionalmente, el proyecto introduce el concepto de **traducción biyectiva sin pérdida**: cuando un catálogo utiliza un estándar específico (como CKAN o Frictionless Data Package), los campos universales se traducen al núcleo W3C y los atributos propios que no tienen equivalente directo se resguardan ordenadamente en un apartado especial para poder reconstruir el formato original sin perder un solo dato.
+
+### Privacidad Estadística, Firma Digital y Confianza Verificable {#sec-teoria-cripto}
+
+Compartir información responsablemente exige distinguir con claridad dos conceptos que suelen confundirse: la *seguridad de integridad* (comprobar que nadie alteró un documento) y la *autorización legal* (tener derecho a consultar ciertos registros). En arquitectura *Zero-Trust* ("confianza cero") [@nist800207], ninguna solicitud se considera confiable por el solo hecho de provenir de una red interna; cada operación debe demostrar tanto su legitimidad como la identidad verificada de quien la realiza.
+
+En el plano de la integridad, las **huellas digitales criptográficas (SHA-256)** [@fips180_4] actúan como un sello lacrado matemático: si cambia una sola coma o una cifra en un archivo, su huella digital cambia por completo. Las **firmas digitales asimétricas** [@rfc8032; @w3ceddsajcs] vinculan esa huella con la identidad de un autor o institución de manera verificable en cualquier computadora. Asimismo, el sistema adopta infraestructura oficial de llaves públicas (**PKI**, estándar X.509) [@rfc5280] y mecanismos modernos de prueba de posesión que impiden que alguien robe o reutilice credenciales ajenas [@rfc9449].
+
+En el plano de la privacidad, la publicación de información social, censal o médica enfrenta el riesgo de **reidentificación**: incluso si se borra el nombre y la cédula de identidad, combinar fecha de nacimiento, municipio y profesión puede revelar a una persona concreta. Para impedirlo se aplica el principio de **$k$-anonimato** [@sweeney2002], que exige que toda cifra estadística publicada represente al menos a un grupo mínimo de $k$ individuos indistinguibles (en este proyecto, $k \ge 5$), prohibiendo además consultas que devuelvan registros individuales en tablas restringidas (*cero microdatos*).
+
+### Organización por Capas y Diseño Modular {#sec-teoria-arquitectura}
+
+Para construir software complejo sin que sus piezas queden enredadas entre sí, la ingeniería moderna se apoya en tres modelos organizativos:
+
+- **Diseño Guiado por el Dominio (DDD)** [@evans2003]: organiza el software alrededor de los conceptos reales del negocio o problema —catálogo, producto de datos, recurso, política y firma— creando un lenguaje común comprensible tanto por especialistas técnicos como por usuarios funcionales.
+- **Arquitectura Hexagonal** [@cockburn2024; @martin2017]: funciona como las conexiones eléctricas normalizadas de una vivienda. El núcleo del sistema define "enchufes" estandarizados (puertos) sin importar qué dispositivo se conectará después (adaptadores); así se puede cambiar la base de datos, el buscador o el sistema de firma sin reescribir las reglas esenciales del sistema.
+- **Modelo de Referencia OSI (ISO/IEC 7498-1)** [@iso7498]: divide cualquier comunicación digital en siete niveles ordenados, desde el almacenamiento físico en disco (`Capa 1`) hasta la aplicación que utiliza el usuario final (`Capa 7`), de forma análoga a un envío postal donde el papel del mensaje, el sobre, el direccionamiento y el transporte cumplen roles independientes. En el @sec-cap3 se emplea este modelo para explicar con precisión toda la pila tecnológica construida.
+
+### Motores Analíticos Locales y Búsqueda de Contenidos {#sec-teoria-analitica}
+
+Tradicionalmente, analizar grandes volúmenes de datos exigía levantar servidores potentes y bases de datos costosas. Hoy existen formatos columnares modernos como **Apache Parquet** [@apacheparquet2023] y **Apache Arrow** [@apachearrow2023], junto con motores analíticos embebidos como **DuckDB** [@raasveldt2019] y almacenes locales transaccionales como **SQLite** [@hipp2024], capaces de analizar millones de filas directamente en la memoria de una computadora portátil ordinaria leyendo por internet únicamente las columnas necesarias [@rfc7233].
+
+De forma complementaria, la localización rápida de información dentro de catálogos extensos requiere motores de búsqueda textual eficientes basados en relevancia estadística (*BM25*) [@robertson2009] —tanto embebidos en disco como en servidores dedicados rápidos como Typesense [@typesense2024]—, pero diseñados con salvaguardas estrictas para que los documentos de acceso reservado jamás ingresen al índice de búsqueda abierto.
+
+### Interoperabilidad Segura con Agentes de Inteligencia Artificial {#sec-teoria-mcp}
+
+Los asistentes modernos basados en modelos de lenguaje ofrecen enorme potencial para consultar datos y redactar informes, pero conllevan riesgos documentados cuando operan sin control: pueden inventar cifras inexistentes ("alucinaciones"), interpretar mal una columna o enviar datos confidenciales hacia servidores externos en la nube.
+
+Para mitigar esos riesgos, el estándar propuesto combina dos piezas emergentes: índices sintéticos **`llms.txt`** [@howard2024], que permiten a un asistente entender rápidamente la estructura de un catálogo sin saturar su memoria, y el protocolo estándar **Model Context Protocol (MCP)** [@mcp2025]. Bajo este protocolo, cada vez que un agente desea acceder a información protegida, debe solicitar confirmación explícita del usuario humano y respetar etiquetas de aislamiento que prohíben enviar registros sensibles fuera del entorno institucional autorizado.
+
+### Metodología de Investigación en Ciencia del Diseño (DSRM) {#sec-teoria-dsrm}
+
+A diferencia de las investigaciones puramente descriptivas, en Ingeniería de Sistemas el diseño y construcción de un nuevo artefacto tecnológico constituye el núcleo de la contribución científica. La **Metodología de Investigación en Ciencia del Diseño (DSRM)** [@peffers2007; @wieringa2014], fundamentada en ciclos de relevancia práctica y rigor teórico [@hevner2004], estructura el trabajo en seis actividades ordenadas: identificación del problema, definición de objetivos de solución, diseño y desarrollo, demostración, evaluación y comunicación, generando cuatro tipos de aportes verificables según @march1995: *Constructos* (vocabulario), *Modelos* (estructuras), *Métodos* (procedimientos) e *Instanciaciones* (software en funcionamiento).
+
+### Estimación de Esfuerzo y Evaluación Económica de Software {#sec-teoria-economia}
+
+Para demostrar objetivamente el costo y rentabilidad de un sistema informático sin depender de estimaciones intuitivas, se utilizan dos herramientas complementarias:
+
+- **Dimensionamiento funcional (Puntos de Función IFPUG)** [@ifpug2010; @iso20926] y **modelo COCOMO II** [@boehm2000]: miden el tamaño real del software en función de las capacidades entregadas al usuario (pantallas, consultas, archivos y enlaces externos) para estimar cuánto costaría encargar su desarrollo tradicional en el mercado.
+- **Evaluación financiera de proyectos** [@sapag2014]: compara la inversión real ejecutada frente al ahorro operativo anual mediante tres indicadores clásicos: el **Valor Actual Neto (VAN)** (riqueza o ahorro neto generado en moneda de hoy), la **Tasa Interna de Retorno (TIR)** (rentabilidad porcentual anual del proyecto) y la **Relación Beneficio-Costo (RBC)** (cuántos dólares se recuperan por cada dólar invertido).
+
+### Normas Internacionales de Calidad, Seguridad, Ciclo de Vida y Pruebas {#sec-teoria-iso}
+
+El aseguramiento formal de la ingeniería ejecutada se respalda en cuatro estándares internacionales de la familia ISO/IEC: **ISO/IEC 25010:2023** [@iso25010] para evaluar calidad integral de producto (funcionalidad, eficiencia, compatibilidad, usabilidad, fiabilidad, seguridad, mantenibilidad y portabilidad); **ISO/IEC 27001:2022** [@iso27001] como marco de controles de seguridad informática y auditoría; **ISO/IEC/IEEE 12207:2017** [@iso12207] para gestión ordenada del ciclo de vida; e **ISO/IEC/IEEE 29119-1:2022** [@iso29119] para el diseño sistemático de pruebas de software.
+
+## Marco Teórico Referencial {#sec-marco-referencial}
+
+La @tbl-comparativa-referencial contrasta la propuesta **OKF/ODKF v0.4.1** frente a las cuatro principales familias tecnológicas internacionales empleadas actualmente para publicar y compartir datos: los consorcios industriales europeos (**Gaia-X / IDS-RAM 4**), los portales institucionales web (**CKAN**), las especificaciones tabulares minimalistas (**Frictionless Data Package v2**) y el modelo de repositorios personales enlazados (**W3C Solid**).
+
+| Dimensión Comparativa | Gaia-X / IDS-RAM 4 [@idsa2022; @gaiax2022] | CKAN [@ckan2024] | Frictionless v2 [@frictionless2024] | Solid W3C [@w3csolid2024] | OKF / ODKF v0.4.1 (Propuesta) |
+|:-----------|:-----------|:-----------|:-----------|:-----------|:-----------|
+| **Idea Central** | Red empresarial con conectores permanentes | Portal web único con base de datos y buscador | Paquete de tablas con esquema JSON simple | Espacios personales enlazados en web | **Carpeta portátil abierta en texto plano con semántica y reglas integradas** |
+| **Costo Operativo Mínimo** | Alto (servidores y mediadores activos 24/7) | Medio-Alto (servidores dedicados y mantenimiento) | Cero (archivos estáticos en web) | Medio (servidor de identidad y almacenamiento) | **Cero en datos abiertos (`L0`)**; nodo ligero único en capas protegidas |
+| **Significado y Diccionarios W3C** | Alto (estándares semánticos completos) | Parcial mediante complementos opcionales | Limitado (sin ontologías taxonómicas) | Alto (grafo RDF nativo) | **Nativo en formato legible (DCAT 3, PROV-O, SKOS, ODRL, DPV)** |
+| **Conservación entre Estándares** | No funciona como puente multi-formato | Pierde campos propios al exportar | No traduce bidireccionalmente a DCAT/CKAN | Centrado solo en grafos RDF | **Traducción reversible sin pérdida de campos (`W3C + _extras`)** |
+| **Protección de Privacidad (`Zero-Microdata`)** | Contratos bilaterales complejos | Binaria (público o privado sin reglas SQL) | Inexistente | Permisos básicos por documento | **4 capas progresivas (`L0`–`L3`), mínimo $k \ge 5$ y rechazo preventivo** |
+| **Compatibilidad PKI Nacional y Auditoría** | Marco europeo eIDAS | Sin firma digital nativa de documentos | Verificación básica opcional de archivo | Sin integración nacional QES local | **Firmas portátiles + soporte `firmadigital.bo` y auditoría cifrada** |
+| **Análisis Local y Búsqueda Rápida** | Exige transferir o negociar fuera | Búsqueda básica y visor simple | Validación de columnas únicamente | Consultas complejas sobre grafos | **Análisis local rápido sin servidor + buscador integrado respetando `L3`** |
+| **Preparación para Asistentes de IA** | Baja (orientado a sistemas corporativos) | Baja (interfaces web tradicionales) | Media-Baja (descripción simple) | Media-Baja | **Nativa (`llms.txt`, protocolo MCP y bloqueo automático de datos `L3`)** |
+
+: Cuadro comparativo entre plataformas del estado del arte y OKF/ODKF v0.4.1. {#tbl-comparativa-referencial}
+
+Como evidencia la comparación, existe un vacío claro entre las soluciones demasiado pesadas para la realidad institucional boliviana (Gaia-X/CKAN completo) y las especificaciones demasiado simples que carecen de privacidad, semántica y validez probatoria (Frictionless/CSV). OKF/ODKF v0.4.1 cubre exactamente ese espacio intermedio.
+
+## Marco Legal {#sec-marco-legal}
+
+En Bolivia, la arquitectura tecnológica propuesta no parte de criterios aislados, sino que da cumplimiento práctico al ordenamiento jurídico nacional vigente al año 2026 (véase la @tbl-marco-legal-bolivia).
+
+| Norma Jurídica Boliviana | Qué Establece la Norma | Cómo lo Materializa OKF / ODKF v0.4.1 |
+|:-----------------------|:-----------------------|:-----------------------|
+| **Constitución Política del Estado** [@cpe2009] | Art. 21.6 (derecho de acceso e interpretación libre de información), Art. 24 (petición), Art. 103 (ciencia y tecnología) y Art. 241 (control social). | Datos abiertos gratuitos en nivel `L0` sin barreras de licencia, historial auditable de cambios y sellos verificables por cualquier ciudadano. |
+| **Ley N.º 164 y D.S. N.º 1793** [@ley164; @ds1793] | Validez jurídica probatoria de la Firma Digital regulada bajo la ATT y fomento a los estándares abiertos. | Integración de perfiles de firma digital nacional (`bo-adsib-ley164`) con verificación estricta de certificados vigentes o revocados (ver @apx-rfcs). |
+| **Ley N.º 341 de Control Social** [@ley341] | Transparencia y acceso oportuno de la sociedad civil a información verídica para fiscalización pública. | Recibos encadenados inalterables y bóveda cifrada de auditoría que permite fiscalización externa ante controversias sin vigilar la investigación cotidiana. |
+| **Ley N.º 1080 de Ciudadanía Digital** [@ley1080] | Identidad digital ciudadana y aprobación electrónica de documentos públicos con validez legal. | Compatibilidad de identidad con Ciudadanía Digital (`bo-ciudadania-digital`) para aprobar términos de uso en consultas estadísticas protegidas. |
+| **Ley N.º 1405 de Estadísticas Oficiales** [@ley1405] | Secreto estadístico y confidencialidad obligatoria de registros individuales en censos y encuestas. | Regla `zero_microdata` (grupos mínimos de 5 personas), prohibición de consultas abiertas en datos sensibles e imposibilidad de indexar datos reservados (`L3`). |
+| **D.S. N.º 2514 y D.S. N.º 3251** [@ds2514; @ds3251] | Creación de la AGETIC y obligación progresiva de priorizar Software Libre y Estándares Abiertos (PIGE y PISLEA). | Ecosistema 100 % abierto bajo estándares W3C, IETF e ISO sin costos de licencias ni atadura a proveedores comerciales. |
+| **D.S. N.º 3525 y R.M. N.º 153/18** [@ds3525; @rm153_2018] | Plataforma de Interoperabilidad del Estado, archivo digital y acuerdo formal de adhesión entre entidades. | Adhesión electrónica verificable en dos pasos a las condiciones legales de cada conjunto de datos y conservación histórica inmutable. |
+| **D.S. N.º 5340 y D.S. N.º 5367** [@ds5340; @ds5367] | Portal único `www.gob.bo` con componente de datos abiertos y Agenda Digital 2030 hacia la soberanía tecnológica. | Exposición directa compatible con catálogos estatales (`www.gob.bo`), traducción sin pérdida hacia portales existentes e IA gobernada localmente. |
+| **D.S. N.º 5468 y D.S. N.º 5519** [@ds5468; @ds5519] | Extensión del PIGE 2028 a municipios y universidades sin presupuesto adicional; traspaso de `firmadigital.bo` a AGETIC. | Costo cero de publicación abierta (`L0`) adaptado a gobiernos locales y universidades, más soporte multi-autoridad para la transición de certificados nacionales. |
+
+: Normativa jurídica boliviana aplicable y su concreción en OKF/ODKF v0.4.1. {#tbl-marco-legal-bolivia}
+
+## Conclusiones del Marco Teórico {#sec-conclusiones-marco}
+
+La revisión conceptual, referencial y jurídica demuestra la pertinencia interdisciplinaria de la propuesta. Los grandes consorcios europeos ofrecen alta soberanía institucional a un costo operativo inaccesible para la mayoría de las entidades locales, mientras que las herramientas livianas tradicionales carecen de diccionario semántico común, control de privacidad estadística y sello verificable de origen. Al articular estándares abiertos W3C, privacidad por diseño ($k \ge 5$), firma digital alineada con la normativa boliviana y analítica local sin infraestructura costosa, el proyecto sienta bases firmes para el diseño e ingeniería de software desarrollados en detalle en el @sec-cap3.

@@ -1,0 +1,809 @@
+% ==============================================================================
+% 1. FUNDAMENTOS DE DATOS ABIERTOS, FAIR, EIF, DATA MESH Y ESPACIOS DE DATOS
+% ==============================================================================
+
+@article{wilkinson2016,
+  author  = {Wilkinson, Mark D. and Dumontier, Michel and Aalbersberg, IJsbrand Jan and Appleton, Gabrielle and Axton, Myles and Baak, Arie and Blomberg, Niklas and Boiten, Jan-Willem and da Silva Santos, Luiz Bonino and Bourne, Philip E. and Bouwman, Jildau and Brookes, Anthony J. and Clark, Tim and Crosas, Merc{\`e} and Dillo, Ingrid and Dumon, Olivier and Edmunds, Scott and Evelo, Chris T. and Finkers, Richard and Gonzalez-Beltran, Alejandra and Gray, Alasdair J. G. and Groth, Paul and Goble, Carole and Grethe, Jeffrey S. and Heringa, Jaap and 't Hoen, Peter A. C. and Hooft, Rob and Kuhn, Tobias and Kok, Ruben and Kok, Joost and Lusher, Scott J. and Martone, Maryann E. and Mons, Albert and Packer, Abel L. and Persson, Bengt and Rocca-Serra, Philippe and Roos, Marco and van Schaik, Rene and Sansone, Susanna-Assunta and Schultes, Erik and Sengstag, Thierry and Slater, Ted and Strawn, George and Swertz, Morris A. and Thompson, Mark and van der Lei, Johan and van Mulligen, Erik and Velterop, Jan and Waagmeester, Andra and Wittenburg, Peter and Wolstencroft, Katherine and Zhao, Jun and Mons, Barend},
+  title   = {The {FAIR} Guiding Principles for scientific data management and stewardship},
+  journal = {Scientific Data},
+  year    = {2016},
+  volume  = {3},
+  pages   = {160018},
+  doi     = {10.1038/sdata.2016.18}
+}
+
+@techreport{eif2017,
+  author      = {{European Commission}},
+  title       = {New {European} Interoperability Framework: Promoting seamless services and data flows for {European} public administrations},
+  institution = {Publications Office of the European Union},
+  year        = {2017},
+  doi         = {10.2799/78681}
+}
+
+@book{dehghani2022,
+  author    = {Dehghani, Zhamak},
+  title     = {Data Mesh: Delivering Data-Driven Value at Scale},
+  publisher = {O'Reilly Media},
+  year      = {2022},
+  isbn      = {978-1-492-09239-1}
+}
+
+@book{sanderson2025,
+  author    = {Sanderson, Chad and Freeman, Mark and Schmidt, Blythe E.},
+  title     = {Data Contracts: Developing Production-Grade Pipelines at Scale},
+  publisher = {O'Reilly Media},
+  year      = {2025}
+}
+
+@article{meyer1992,
+  author  = {Meyer, Bertrand},
+  title   = {Applying ``design by contract''},
+  journal = {Computer},
+  year    = {1992},
+  volume  = {25},
+  number  = {10},
+  pages   = {40--51},
+  doi     = {10.1109/2.161279}
+}
+
+@techreport{idsa2022,
+  author      = {{International Data Spaces Association}},
+  title       = {Reference Architecture Model ({IDS-RAM}) Version 4.0},
+  institution = {International Data Spaces Association (IDSA)},
+  year        = {2022},
+  url         = {https://docs.internationaldataspaces.org/ids-knowledgebase/ids-ram-4}
+}
+
+@techreport{gaiax2022,
+  author      = {{Gaia-X European Association for Data and Cloud AISBL}},
+  title       = {Gaia-X Architecture Document},
+  institution = {Gaia-X Technical Committee},
+  year        = {2022},
+  url         = {https://gaia-x.eu/what-is-gaia-x/deliverables/}
+}
+
+@misc{ckan2024,
+  author = {{Open Knowledge Foundation}},
+  title  = {{CKAN}: The world's leading open-source data management system},
+  year   = {2024},
+  url    = {https://ckan.org/}
+}
+
+@misc{frictionless2024,
+  author = {{Open Knowledge Foundation}},
+  title  = {Frictionless Data Specifications: Data Package and Table Schema (v2)},
+  year   = {2024},
+  url    = {https://datapackage.org/}
+}
+
+@techreport{w3csolid2024,
+  author      = {Capadisli, Sarven and Berners-Lee, Tim and Verborgh, Ruben and Kjernsmo, Kjetil},
+  title       = {Solid Protocol},
+  institution = {World Wide Web Consortium (W3C) Solid Community Group},
+  year        = {2024},
+  url         = {https://solidproject.org/TR/protocol}
+}
+
+@techreport{rfc2119,
+  author      = {Bradner, Scott},
+  title       = {Key words for use in {RFCs} to Indicate Requirement Levels},
+  type        = {RFC / BCP 14},
+  number      = {2119},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {1997},
+  doi         = {10.17487/RFC2119}
+}
+
+@techreport{rfc8174,
+  author      = {Leiba, Barry},
+  title       = {Ambiguity of Uppercase vs Lowercase in {RFC 2119} Key Words},
+  type        = {RFC / BCP 14},
+  number      = {8174},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2017},
+  doi         = {10.17487/RFC8174}
+}
+
+@techreport{w3cqaspecgl,
+  author      = {Dubost, Karl and Rosenthal, Lynne and Haza{\"e}l-Massieux, Dominique and Henderson, Lofton},
+  title       = {{QA} Framework: Specification Guidelines},
+  type        = {W3C Recommendation},
+  institution = {World Wide Web Consortium (W3C)},
+  year        = {2005},
+  url         = {https://www.w3.org/TR/qaframe-spec/}
+}
+
+@misc{prestonwerner2013,
+  author = {Preston-Werner, Tom},
+  title  = {Semantic Versioning 2.0.0},
+  year   = {2013},
+  url    = {https://semver.org/}
+}
+
+@inproceedings{ma2025,
+  author    = {Ma, Fujun and Liu, Hao and Yu, Xiang and Zhou, Yang},
+  title     = {Finding Metadata Inconsistencies in Distributed File Systems via Cross-Node Operation Modeling},
+  booktitle = {Proceedings of the 34th USENIX Security Symposium (USENIX Security '25)},
+  publisher = {USENIX Association},
+  year      = {2025}
+}
+
+@inproceedings{dolhopolov2024,
+  author    = {Dolhopolov, Anton and Castelltort, Arnaud and Laurent, Anne},
+  title     = {Metadata Management in Data Mesh: Toward Federated Discovery and Governance},
+  booktitle = {Proceedings of the 40th Brazilian Symposium on Databases (SBBD '24)},
+  publisher = {SBC},
+  year      = {2024}
+}
+
+@article{aslam2026,
+  author  = {Aslam, Roohi},
+  title   = {Awareness and Integration of {FAIR} principles in Research Data Management by {LIS} researchers in developing countries},
+  journal = {Qualitative and Quantitative Methods in Libraries},
+  year    = {2026},
+  volume  = {15},
+  number  = {3},
+  pages   = {519--543}
+}
+
+% ==============================================================================
+% 2. WEB SEMÁNTICA Y ESTÁNDARES W3C
+% ==============================================================================
+
+@techreport{w3cdcat3,
+  author      = {Albertoni, Riccardo and Browning, David and Cox, Simon and Gonzalez Beltran, Alejandra and Perego, Andrea and Winstanley, Peter},
+  title       = {Data Catalog Vocabulary ({DCAT}) -- Version 3},
+  type        = {W3C Recommendation},
+  institution = {World Wide Web Consortium (W3C)},
+  year        = {2024},
+  month       = aug,
+  url         = {https://www.w3.org/TR/vocab-dcat-3/}
+}
+
+@techreport{w3cjsonld11,
+  author      = {Kellogg, Gregg and Champin, Pierre-Antoine and Longley, Dave},
+  title       = {{JSON-LD} 1.1: A {JSON}-based Serialization for Linked Data},
+  type        = {W3C Recommendation},
+  institution = {World Wide Web Consortium (W3C)},
+  year        = {2020},
+  month       = jul,
+  url         = {https://www.w3.org/TR/json-ld11/}
+}
+
+@techreport{w3cyamlld,
+  author      = {Kellogg, Gregg and Alexiev, Vladimir and Champin, Pierre-Antoine},
+  title       = {{YAML-LD} 1.0: A {YAML}-based Serialization for Linked Data},
+  type        = {W3C Working Draft},
+  institution = {World Wide Web Consortium (W3C) JSON-LD Working Group},
+  year        = {2026},
+  month       = mar,
+  url         = {https://www.w3.org/TR/yaml-ld/}
+}
+
+@techreport{w3cskos,
+  author      = {Miles, Alistair and Bechhofer, Sean},
+  title       = {{SKOS} Simple Knowledge Organization System Reference},
+  type        = {W3C Recommendation},
+  institution = {World Wide Web Consortium (W3C)},
+  year        = {2009},
+  month       = aug,
+  url         = {https://www.w3.org/TR/skos-reference/}
+}
+
+@techreport{w3cprovo,
+  author      = {Lebo, Timothy and Sahoo, Satya and McGuinness, Deborah},
+  title       = {{PROV-O}: The {PROV} Ontology},
+  type        = {W3C Recommendation},
+  institution = {World Wide Web Consortium (W3C)},
+  year        = {2013},
+  month       = apr,
+  url         = {https://www.w3.org/TR/prov-o/}
+}
+
+@techreport{w3codrl22,
+  author      = {Iannella, Renato and Villata, Serena},
+  title       = {{ODRL} Information Model 2.2},
+  type        = {W3C Recommendation},
+  institution = {World Wide Web Consortium (W3C)},
+  year        = {2018},
+  month       = feb,
+  url         = {https://www.w3.org/TR/odrl-model/}
+}
+
+@inproceedings{w3cdpv20,
+  author    = {Pandit, Harshvardhan J. and Esteves, Beatriz and Krog, Georg P. and Ryan, Paul and Golpayegani, Delaram and Flake, Julian},
+  title     = {Data Privacy Vocabulary ({DPV}) -- Version 2.0},
+  booktitle = {The Semantic Web -- {ISWC} 2024},
+  series    = {Lecture Notes in Computer Science},
+  publisher = {Springer},
+  year      = {2024},
+  url       = {https://w3id.org/dpv/2.0}
+}
+
+@techreport{w3cdqv,
+  author      = {Albertoni, Riccardo and Isaac, Antoine},
+  title       = {Data on the Web Best Practices: Data Quality Vocabulary ({DQV})},
+  type        = {W3C Working Group Note},
+  institution = {World Wide Web Consortium (W3C)},
+  year        = {2016},
+  month       = dec,
+  url         = {https://www.w3.org/TR/vocab-dqv/}
+}
+
+@misc{hodgson2014,
+  author = {Hodgson, Ralph and Keller, Paul J. and Hodges, Jack and Spivak, Jack},
+  title  = {{QUDT} -- Quantities, Units, Dimensions and Data Types Ontologies},
+  year   = {2014},
+  url    = {https://qudt.org/}
+}
+
+@misc{schadow2009,
+  author = {Schadow, Gunther and McDonald, Clement J.},
+  title  = {The Unified Code for Units of Measure ({UCUM})},
+  year   = {2009},
+  url    = {https://ucum.org/}
+}
+
+% ==============================================================================
+% 3. CRIPTOGRAFÍA, ZERO-TRUST, PKI, DID Y PRIVACIDAD ESTADÍSTICA
+% ==============================================================================
+
+@techreport{nist800207,
+  author      = {Rose, Scott and Borchert, Oliver and Mitchell, Stu and Connelly, Sean},
+  title       = {Zero Trust Architecture},
+  type        = {NIST Special Publication},
+  number      = {800-207},
+  institution = {National Institute of Standards and Technology (NIST)},
+  year        = {2020},
+  doi         = {10.6028/NIST.SP.800-207}
+}
+
+@techreport{nist80038d,
+  author      = {Dworkin, Morris},
+  title       = {Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode ({GCM}) and {GMAC}},
+  type        = {NIST Special Publication},
+  number      = {800-38D},
+  institution = {National Institute of Standards and Technology (NIST)},
+  year        = {2007},
+  doi         = {10.6028/NIST.SP.800-38D}
+}
+
+@techreport{fips180_4,
+  author      = {{National Institute of Standards and Technology}},
+  title       = {Secure Hash Standard ({SHS})},
+  type        = {FIPS PUB},
+  number      = {180-4},
+  institution = {U.S. Department of Commerce},
+  year        = {2015},
+  doi         = {10.6028/NIST.FIPS.180-4}
+}
+
+@techreport{rfc8032,
+  author      = {Josefsson, Simon and Liusvaara, Ilari},
+  title       = {Edwards-Curve Digital Signature Algorithm ({EdDSA})},
+  type        = {RFC},
+  number      = {8032},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2017},
+  doi         = {10.17487/RFC8032}
+}
+
+@techreport{rfc8785,
+  author      = {Rundgren, Anders and Jordan, Bret and Erdtman, Samuel},
+  title       = {{JSON} Canonicalization Scheme ({JCS})},
+  type        = {RFC},
+  number      = {8785},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2020},
+  doi         = {10.17487/RFC8785}
+}
+
+@techreport{w3ceddsajcs,
+  author      = {Longley, Dave and Sporny, Manu},
+  title       = {Data Integrity {EdDSA} Cryptosuites v1.0},
+  type        = {W3C Recommendation},
+  institution = {World Wide Web Consortium (W3C)},
+  year        = {2025},
+  url         = {https://www.w3.org/TR/vc-di-eddsa/}
+}
+
+@techreport{rfc7748,
+  author      = {Langley, Adam and Hamburg, Mike and Turner, Sean},
+  title       = {Elliptic Curves for Security},
+  type        = {RFC},
+  number      = {7748},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2016},
+  doi         = {10.17487/RFC7748}
+}
+
+@techreport{rfc5869,
+  author      = {Krawczyk, Hugo and Eronen, Pasi},
+  title       = {{HMAC}-based Extract-and-Expand Key Derivation Function ({HKDF})},
+  type        = {RFC},
+  number      = {5869},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2010},
+  doi         = {10.17487/RFC5869}
+}
+
+@techreport{rfc9449,
+  author      = {Fett, Daniel and Campbell, Brian and Bradley, John and Lodderstedt, Torsten and Jones, Michael and Waite, David},
+  title       = {{OAuth} 2.0 Demonstrating Proof of Possession ({DPoP})},
+  type        = {RFC},
+  number      = {9449},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2023},
+  doi         = {10.17487/RFC9449}
+}
+
+@techreport{rfc7638,
+  author      = {Jones, Michael and Sakimura, Nat},
+  title       = {{JSON} Web Key ({JWK}) Thumbprint},
+  type        = {RFC},
+  number      = {7638},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2015},
+  doi         = {10.17487/RFC7638}
+}
+
+@techreport{rfc9530,
+  author      = {Polli, Roberto and Thomson, Martin},
+  title       = {Digest Fields},
+  type        = {RFC},
+  number      = {9530},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2024},
+  doi         = {10.17487/RFC9530}
+}
+
+@techreport{rfc9421,
+  author      = {Backman, Annabelle and Richer, Justin and Sporny, Manu},
+  title       = {{HTTP} Message Signatures},
+  type        = {RFC},
+  number      = {9421},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2024},
+  doi         = {10.17487/RFC9421}
+}
+
+@techreport{rfc5280,
+  author      = {Cooper, David and Santesson, Stefan and Farrell, Stephen and Boeyen, Sharon and Housley, Russell and Polk, Tim},
+  title       = {Internet {X.509} Public Key Infrastructure Certificate and Certificate Revocation List ({CRL}) Profile},
+  type        = {RFC},
+  number      = {5280},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2008},
+  doi         = {10.17487/RFC5280}
+}
+
+@techreport{w3cdid10,
+  author      = {Sporny, Manu and Longley, Dave and Sabadello, Markus and Reed, Drummond and Steele, Orie and Allen, Christopher},
+  title       = {Decentralized Identifiers ({DIDs}) v1.0},
+  type        = {W3C Recommendation},
+  institution = {World Wide Web Consortium (W3C)},
+  year        = {2022},
+  url         = {https://www.w3.org/TR/did-core/}
+}
+
+@article{sweeney2002,
+  author  = {Sweeney, Latanya},
+  title   = {k-Anonymity: A Model for Protecting Privacy},
+  journal = {International Journal of Uncertainty, Fuzziness and Knowledge-Based Systems},
+  year    = {2002},
+  volume  = {10},
+  number  = {5},
+  pages   = {557--570},
+  doi     = {10.1142/S0218488502001648}
+}
+
+@inproceedings{dwork2006,
+  author    = {Dwork, Cynthia and McSherry, Frank and Nissim, Kobbi and Smith, Adam},
+  title     = {Calibrating Noise to Sensitivity in Private Data Analysis},
+  booktitle = {Theory of Cryptography ({TCC} 2006)},
+  series    = {Lecture Notes in Computer Science},
+  publisher = {Springer},
+  year      = {2006},
+  pages     = {265--284},
+  doi       = {10.1007/11681878_14}
+}
+
+% ==============================================================================
+% 4. ARQUITECTURA, MODELO OSI, ANALÍTICA, BÚSQUEDA Y AGENTES IA
+% ==============================================================================
+
+@book{cockburn2024,
+  author    = {Cockburn, Alistair and Garrido de Paz, Juan Manuel},
+  title     = {Hexagonal Architecture Explained: Ports and Adapters in Practice},
+  publisher = {Cockburn Consulting},
+  year      = {2024}
+}
+
+@book{evans2003,
+  author    = {Evans, Eric},
+  title     = {Domain-Driven Design: Tackling Complexity in the Heart of Software},
+  publisher = {Addison-Wesley Professional},
+  year      = {2003}
+}
+
+@book{martin2017,
+  author    = {Martin, Robert C.},
+  title     = {Clean Architecture: A Craftsman's Guide to Software Structure and Design},
+  publisher = {Prentice Hall},
+  year      = {2017}
+}
+
+@techreport{iso7498,
+  author      = {{International Organization for Standardization}},
+  title       = {Information technology -- Open Systems Interconnection -- Basic Reference Model: The Basic Model},
+  type        = {ISO/IEC Standard},
+  number      = {7498-1:1994},
+  institution = {ISO},
+  year        = {1994}
+}
+
+@techreport{rfc7233,
+  author      = {Fielding, Roy and Lafon, Yves and Reschke, Julian},
+  title       = {Hypertext Transfer Protocol ({HTTP/1.1}): Range Requests},
+  type        = {RFC},
+  number      = {7233},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2014},
+  doi         = {10.17487/RFC7233}
+}
+
+@techreport{rfc8615,
+  author      = {Nottingham, Mark},
+  title       = {Well-Known Uniform Resource Identifiers ({URIs})},
+  type        = {RFC},
+  number      = {8615},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2019},
+  doi         = {10.17487/RFC8615}
+}
+
+@inproceedings{maymounkov2002,
+  author    = {Maymounkov, Petar and Mazi{\`e}res, David},
+  title     = {Kademlia: A Peer-to-Peer Information System Based on the {XOR} Metric},
+  booktitle = {Peer-to-Peer Systems ({IPTPS} 2002)},
+  publisher = {Springer},
+  year      = {2002},
+  pages     = {53--65},
+  doi       = {10.1007/3-540-45748-8_5}
+}
+
+@inproceedings{raasveldt2019,
+  author    = {Raasveldt, Mark and M{\"u}hleisen, Hannes},
+  title     = {{DuckDB}: An Embeddable Analytical Database},
+  booktitle = {Proceedings of the 2019 International Conference on Management of Data ({SIGMOD} '19)},
+  publisher = {ACM},
+  year      = {2019},
+  pages     = {1981--1984},
+  doi       = {10.1145/3299869.3320212}
+}
+
+@misc{apachearrow2023,
+  author = {{Apache Software Foundation}},
+  title  = {Apache {Arrow}: A cross-language development platform for in-memory analytics},
+  year   = {2023},
+  url    = {https://arrow.apache.org/}
+}
+
+@misc{apacheparquet2023,
+  author = {{Apache Software Foundation}},
+  title  = {Apache {Parquet}: Open-source columnar file format},
+  year   = {2023},
+  url    = {https://parquet.apache.org/}
+}
+
+@misc{hipp2024,
+  author = {Hipp, D. Richard},
+  title  = {{SQLite} Documentation: Write-Ahead Logging and {FTS5} Full-Text Search Extension},
+  year   = {2024},
+  url    = {https://www.sqlite.org/wal.html}
+}
+
+@article{robertson2009,
+  author  = {Robertson, Stephen and Zaragoza, Hugo},
+  title   = {The Probabilistic Relevance Framework: {BM25} and Beyond},
+  journal = {Foundations and Trends in Information Retrieval},
+  year    = {2009},
+  volume  = {3},
+  number  = {4},
+  pages   = {333--389},
+  doi     = {10.1561/1500000019}
+}
+
+@misc{typesense2024,
+  author = {{Typesense Contributors}},
+  title  = {Typesense: Fast, typo-tolerant open-source search engine},
+  year   = {2024},
+  url    = {https://typesense.org/docs/}
+}
+
+@misc{mcp2025,
+  author = {{Model Context Protocol Steering Group}},
+  title  = {Model Context Protocol Specification (Revision 2025-03-26)},
+  year   = {2025},
+  url    = {https://modelcontextprotocol.io/specification/2025-03-26}
+}
+
+@misc{howard2024,
+  author = {Howard, Jeremy},
+  title  = {The {/llms.txt} file proposal},
+  year   = {2024},
+  url    = {https://llmstxt.org/}
+}
+
+% ==============================================================================
+% 5. METODOLOGÍA DSRM, ESTIMACIÓN ECONÓMICA Y NORMAS ISO
+% ==============================================================================
+
+@article{peffers2007,
+  author  = {Peffers, Ken and Tuunanen, Tuure and Rothenberger, Marcus A. and Chatterjee, Samir},
+  title   = {A Design Science Research Methodology for Information Systems Research},
+  journal = {Journal of Management Information Systems},
+  year    = {2007},
+  volume  = {24},
+  number  = {3},
+  pages   = {45--77},
+  doi     = {10.2753/MIS0742-1222240302}
+}
+
+@article{hevner2004,
+  author  = {Hevner, Alan R. and March, Salvatore T. and Park, Jinsoo and Ram, Sudha},
+  title   = {Design Science in Information Systems Research},
+  journal = {MIS Quarterly},
+  year    = {2004},
+  volume  = {28},
+  number  = {1},
+  pages   = {75--105},
+  doi     = {10.2307/25148625}
+}
+
+@article{march1995,
+  author  = {March, Salvatore T. and Smith, Gerald F.},
+  title   = {Design and natural science research on information technology},
+  journal = {Decision Support Systems},
+  year    = {1995},
+  volume  = {15},
+  number  = {4},
+  pages   = {251--266},
+  doi     = {10.1016/0167-9236(94)00041-2}
+}
+
+@book{wieringa2014,
+  author    = {Wieringa, Roel J.},
+  title     = {Design Science Methodology for Information Systems and Software Engineering},
+  publisher = {Springer},
+  year      = {2014},
+  doi       = {10.1007/978-3-662-43839-8}
+}
+
+@manual{ifpug2010,
+  author       = {{International Function Point Users Group}},
+  title        = {Function Point Counting Practices Manual (Release 4.3.1)},
+  organization = {IFPUG},
+  year         = {2010}
+}
+
+@techreport{iso20926,
+  author      = {{International Organization for Standardization}},
+  title       = {Software and systems engineering -- Software measurement -- {IFPUG} functional size measurement method},
+  type        = {ISO/IEC Standard},
+  number      = {20926:2009},
+  institution = {ISO},
+  year        = {2009}
+}
+
+@book{boehm2000,
+  author    = {Boehm, Barry W. and Abts, Chris and Brown, A. Winsor and Chulani, Sunita and Clark, Bradford K. and Horowitz, Ellis and Madachy, Ray and Reifer, Donald J. and Steece, Bert},
+  title     = {Software Cost Estimation with {COCOMO II}},
+  publisher = {Prentice Hall},
+  year      = {2000}
+}
+
+@book{sapag2014,
+  author    = {Sapag Chain, Nassir and Sapag Chain, Reinaldo and Sapag Puga, Jos{\'e} Manuel},
+  title     = {Preparaci{\'o}n y Evaluaci{\'o}n de Proyectos},
+  edition   = {6},
+  publisher = {McGraw-Hill Interamericana},
+  year      = {2014}
+}
+
+@techreport{iso25010,
+  author      = {{International Organization for Standardization}},
+  title       = {Systems and software engineering -- Systems and software Quality Requirements and Evaluation ({SQuaRE}) -- Product quality model},
+  type        = {ISO/IEC Standard},
+  number      = {25010:2023},
+  institution = {ISO},
+  year        = {2023}
+}
+
+@techreport{iso27001,
+  author      = {{International Organization for Standardization}},
+  title       = {Information security, cybersecurity and privacy protection -- Information security management systems -- Requirements},
+  type        = {ISO/IEC Standard},
+  number      = {27001:2022},
+  institution = {ISO},
+  year        = {2022}
+}
+
+@techreport{iso12207,
+  author      = {{International Organization for Standardization}},
+  title       = {Systems and software engineering -- Software life cycle processes},
+  type        = {ISO/IEC/IEEE Standard},
+  number      = {12207:2017},
+  institution = {ISO},
+  year        = {2017}
+}
+
+@techreport{iso29119,
+  author      = {{International Organization for Standardization}},
+  title       = {Software and systems engineering -- Software testing -- Part 1: General concepts},
+  type        = {ISO/IEC/IEEE Standard},
+  number      = {29119-1:2022},
+  institution = {ISO},
+  year        = {2022}
+}
+
+% ==============================================================================
+% 6. MARCO LEGAL E INSTITUCIONAL DEL ESTADO PLURINACIONAL DE BOLIVIA
+% ==============================================================================
+
+@legislation{cpe2009,
+  author = {{Asamblea Constituyente de Bolivia}},
+  title  = {Constituci{\'o}n Pol{\'i}tica del Estado Plurinacional de Bolivia},
+  year   = {2009},
+  note   = {Gaceta Oficial de Bolivia, 7 de febrero de 2009}
+}
+
+@legislation{ley164,
+  author = {{Asamblea Legislativa Plurinacional de Bolivia}},
+  title  = {Ley N.{\textdegree} 164, Ley General de Telecomunicaciones, Tecnolog{\'i}as de Informaci{\'o}n y Comunicaci{\'o}n},
+  year   = {2011},
+  note   = {Gaceta Oficial de Bolivia, 8 de agosto de 2011}
+}
+
+@legislation{ley341,
+  author = {{Asamblea Legislativa Plurinacional de Bolivia}},
+  title  = {Ley N.{\textdegree} 341, Ley de Participaci{\'o}n y Control Social},
+  year   = {2013},
+  note   = {Gaceta Oficial de Bolivia, 5 de febrero de 2013}
+}
+
+@legislation{ley1080,
+  author = {{Asamblea Legislativa Plurinacional de Bolivia}},
+  title  = {Ley N.{\textdegree} 1080, Ley de Ciudadan{\'i}a Digital},
+  year   = {2018},
+  note   = {Gaceta Oficial de Bolivia, 11 de julio de 2018}
+}
+
+@legislation{ley1405,
+  author = {{Asamblea Legislativa Plurinacional de Bolivia}},
+  title  = {Ley N.{\textdegree} 1405, Ley de Estad{\'i}sticas Oficiales del Estado Plurinacional de Bolivia},
+  year   = {2021},
+  note   = {Gaceta Oficial de Bolivia, 1 de noviembre de 2021}
+}
+
+@legislation{ds1793,
+  author = {{{\'O}rgano Ejecutivo del Estado Plurinacional de Bolivia}},
+  title  = {Decreto Supremo N.{\textdegree} 1793, Reglamento a la Ley N.{\textdegree} 164 para el Desarrollo de Tecnolog{\'i}as de Informaci{\'o}n y Comunicaci{\'o}n},
+  year   = {2013},
+  note   = {13 de noviembre de 2013}
+}
+
+@legislation{ds2514,
+  author = {{{\'O}rgano Ejecutivo del Estado Plurinacional de Bolivia}},
+  title  = {Decreto Supremo N.{\textdegree} 2514, Creaci{\'o}n de la Agencia de Gobierno Electr{\'o}nico y Tecnolog{\'i}as de Informaci{\'o}n y Comunicaci{\'o}n ({AGETIC})},
+  year   = {2015},
+  note   = {9 de septiembre de 2015}
+}
+
+@legislation{ds3251,
+  author = {{{\'O}rgano Ejecutivo del Estado Plurinacional de Bolivia}},
+  title  = {Decreto Supremo N.{\textdegree} 3251, Plan de Implementaci{\'o}n de Gobierno Electr{\'o}nico y Plan de Implementaci{\'o}n de Software Libre y Est{\'a}ndares Abiertos},
+  year   = {2017},
+  note   = {12 de julio de 2017}
+}
+
+@legislation{ds3525,
+  author = {{{\'O}rgano Ejecutivo del Estado Plurinacional de Bolivia}},
+  title  = {Decreto Supremo N.{\textdegree} 3525, Pol{\'i}tica de Atenci{\'o}n a la Ciudadan{\'i}a ``Bolivia a tu Servicio'' e Interoperabilidad},
+  year   = {2018},
+  note   = {4 de abril de 2018}
+}
+
+@legislation{rm153_2018,
+  author = {{Ministerio de la Presidencia de Bolivia}},
+  title  = {Resoluci{\'o}n Ministerial N.{\textdegree} 153/18, Lineamientos y Norma T{\'e}cnica de Servicios de Interoperabilidad},
+  year   = {2018},
+  note   = {1 de junio de 2018}
+}
+
+@legislation{ds5340,
+  author = {{{\'O}rgano Ejecutivo del Estado Plurinacional de Bolivia}},
+  title  = {Decreto Supremo N.{\textdegree} 5340, Plataforma Digital {\'U}nica del Estado gob.bo},
+  year   = {2025},
+  note   = {26 de febrero de 2025}
+}
+
+@legislation{ds5367,
+  author = {{{\'O}rgano Ejecutivo del Estado Plurinacional de Bolivia}},
+  title  = {Decreto Supremo N.{\textdegree} 5367, Agenda Digital 2030 del Estado Plurinacional de Bolivia},
+  year   = {2025},
+  note   = {2 de abril de 2025}
+}
+
+@legislation{ds5468,
+  author = {{{\'O}rgano Ejecutivo del Estado Plurinacional de Bolivia}},
+  title  = {Decreto Supremo N.{\textdegree} 5468, Actualizaci{\'o}n del Plan de Implementaci{\'o}n de Gobierno Electr{\'o}nico 2025--2028},
+  year   = {2025},
+  note   = {1 de octubre de 2025}
+}
+
+@legislation{ds5519,
+  author = {{{\'O}rgano Ejecutivo del Estado Plurinacional de Bolivia}},
+  title  = {Decreto Supremo N.{\textdegree} 5519, Transferencia de Competencias de Certificaci{\'o}n y Firma Digital a la {AGETIC}},
+  year   = {2026},
+  note   = {13 de enero de 2026}
+}
+
+@techreport{agetic2018,
+  author      = {{Agencia de Gobierno Electr{\'o}nico y Tecnolog{\'i}as de Informaci{\'o}n y Comunicaci{\'o}n}},
+  title       = {Gu{\'i}a de Publicaci{\'o}n de Datos Abiertos para Entidades P{\'u}blicas de Bolivia},
+  institution = {Estado Plurinacional de Bolivia},
+  year        = {2018}
+}
+
+@misc{ageticfirmadigital,
+  author = {{AGETIC / ADSIB}},
+  title  = {Infraestructura de Certificaci{\'o}n y Firma Digital del Estado Plurinacional de Bolivia (firmadigital.bo: {CRL} y {OCSP})},
+  year   = {2026},
+  url    = {https://firmadigital.bo/}
+}
+
+@misc{ageticciudadania,
+  author = {{Agencia de Gobierno Electr{\'o}nico y Tecnolog{\'i}as de Informaci{\'o}n y Comunicaci{\'o}n}},
+  title  = {Documentaci{\'o}n para Desarrolladores de Ciudadan{\'i}a Digital},
+  year   = {2026},
+  url    = {https://developer.ciudadaniadigital.bo/docs/empezar}
+}
+
+@techreport{rfc3986,
+  author      = {Berners-Lee, Tim and Fielding, Roy and Masinter, Larry},
+  title       = {Uniform Resource Identifier ({URI}): Generic Syntax ({RFC} 3986)},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2005},
+  type        = {Request for Comments},
+  number      = {3986},
+  doi         = {10.17487/RFC3986}
+}
+
+@techreport{iso14977,
+  author      = {{International Organization for Standardization}},
+  title       = {Information technology --- Syntactic metalanguage --- Extended {BNF} ({ISO/IEC} 14977:1996)},
+  institution = {ISO/IEC},
+  year        = {1996},
+  number      = {ISO/IEC 14977}
+}
+
+@techreport{rfc7516,
+  author      = {Jones, Michael and Hildebrand, Joe},
+  title       = {{JSON} Web Encryption ({JWE}) ({RFC} 7516)},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2015},
+  type        = {Request for Comments},
+  number      = {7516},
+  doi         = {10.17487/RFC7516}
+}
+
+@techreport{rfc5652,
+  author      = {Housley, Russ},
+  title       = {Cryptographic Message Syntax ({CMS}) ({RFC} 5652)},
+  institution = {Internet Engineering Task Force (IETF)},
+  year        = {2009},
+  type        = {Request for Comments},
+  number      = {5652},
+  doi         = {10.17487/RFC5652}
+}

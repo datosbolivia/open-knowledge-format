@@ -1,0 +1,37 @@
+# Estado Operacional (`metadata.db`), Conectores y Remediación de Auditoría {#apx-estado-conectores}
+
+Este anexo reúne tres piezas documentales normativas clave de `open-knowledge-format`: la arquitectura de estado operacional en SQLite (`docs/architecture/operational-state-store.md`), el subsistema de conectores hacia catálogos externos (`connectors/`) y la trazabilidad de endurecimiento documental y de código (`docs/designs/`).
+
+## Partición Declarativa vs. Estado Operacional SQLite WAL (`metadata.db`) {#sec-apx-d-estado}
+
+Conforme a `SPEC.md §18` y `docs/architecture/operational-state-store.md`, todo *runtime* separa estrictamente la **intención humana declarativa** (`okf.yaml` y `trust.yaml`, archivos de texto versionados en Git) de la **memoria operacional de máquina** (`$OKF_HOME/metadata.db` o `.okf/metadata.db` en SQLite 3). Al conectar, toda sesión ejecuta obligatoriamente `PRAGMA foreign_keys = ON;` y `PRAGMA busy_timeout = 5000;`, inicializando en modo `PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;` y control de esquema `PRAGMA user_version`.
+
+La @tbl-apx-metadata-tablas detalla las tablas operacionales, distinguiendo caché descartable con autocuración frente a libros de auditoría persistentes (ampliados en `v0.4.1` por las tablas de gobernanza RFC-0002).
+
+| Grupo Arquitectónico | Tablas en `metadata.db` | Propósito y Regla de Ciclo de Vida |
+|:---|:---|:---|
+| **Caché Descartable (`TTL` + `LRU` + HTTP `304`)** | `cache_entries`, `dns_cache`, `keys_cache` | Almacena copias locales de Parquet/CSV con `sha256`/`etag`, sondeos `/.well-known/okf.json` (`TTL 86400s`) y llaves públicas (`TTL 604800s`). Si se purgan, el SDK se auto-sana en el siguiente acceso. |
+| **Libro Persistente de Linaje (`PROV-O` / `OKF_PROVENANCE_OUT`)** | `executions`, `lineage_sources`, `lineage_transformations`, `artifacts` | Registra ejecuciones de `okf run`, entradas con hash, transformaciones SQL/Python y artefactos generados para exportación reproducible a `log.md` o manifiestos PROV-O. |
+| **Gobernanza RFC-0002 y PKI (`v0.4.1`)** | `node_keys`, `issued_nonces`, `policy_grants`, `used_dpop_jtis`, `audit_events`, `audit_escrow`, `pki_crl_cache`, `pki_revoked_serials` | Persiste llaves Ed25519 del nodo, nonces de un solo uso, concesiones con huella `cnf.jkt`, bloqueo anti-*replay* `jti`, auditoría seudonimizada + bóveda cifrada X25519 y CRLs indexadas O(1). |
+
+: Esquema relacional consolidado de `metadata.db` (`SPEC.md §18.2` + `RFC-0002`). {#tbl-apx-metadata-tablas}
+
+## Conectores Externos (`connectors/`) {#sec-apx-d-conectores}
+
+Para evitar introducir drivers pesados en el núcleo Go, la cosecha de plataformas existentes se implementa como servicios `dcat:DataService` declarativos (`index.md` + `openapi.yaml` + `owl-cli.yaml` + ejecutor Python) integrables mediante `okf run` y `okf translate` (véase la @tbl-apx-conectores).
+
+| Conector / Guía (`connectors/`) | Plataforma Destino y Protocolos | Controles de Seguridad e Invariantes |
+|:---|:---|:---|
+| **`connectors/ckan/`** (`read_ckan.py`) | Portales **CKAN Action API v3** (`package_search`, `package_show`), ej. `datos.gob.bo`. | Rechaza URLs no HTTP/HTTPS (`OE6`); preserva campos propietarios en `_extras.ckan`; fuerza `access_layer: L2` y `policy: deny` si `private: true`; fallback a `urllib` sin `ckanapi`. |
+| **`connectors/geoserver/`** (`read_geoserver.py`) | **GeoServer / OGC** (`WFS 2.0/1.1`, `WMS 1.3/1.1`, `WCS 2.0.1`, `OGC API - Features`), ej. GeoBolivia. | Defensa anti-XXE (`<!DOCTYPE`/`<!ENTITY` bloqueados); exporta esquemas `DescribeFeatureType`, `spatial.bbox` WGS84 y enlaces multi-formato (`GeoParquet`, `GPKG`, `GeoJSON`, `GeoTIFF`). |
+| **`connectors/gcp-knowledge-catalog.md`** | **Google Cloud Dataplex / Knowledge Catalog** (`kcmd` EntryGroups). | Guía de sincronización bidireccional manteniendo la fuente de verdad en el paquete OKF Git sin *vendor lock-in*. |
+
+: Conectores externos y guardas normativas documentadas en `open-knowledge-format/connectors/`. {#tbl-apx-conectores}
+
+## Trazabilidad de Endurecimiento y Remediación (`docs/designs/`) {#sec-apx-d-disenos}
+
+La convergencia hacia la estabilidad **`v0.4.1`** quedó documentada en tres documentos de ingeniería y remediación en `open-knowledge-format`:
+
+- **`docs/designs/okf-v0.3-spec-hardening.md` (15 nov. 2026):** corrigió 7 defectos bloqueantes y 16 inconsistencias en `SPEC.md`, unificó `RULE-08` para aceptar todas las formas de tríada, definió la regla libre de contexto para `index.md` con prefijo `dcat:*`, formalizó `OE6`/`OE7` y prohibió *joins* automáticos sobre `skos:closeMatch`.
+- **`docs/designs/okf-v0.3-codebase-audit-remediation.md` (18 nov. 2026) y `2026-11-18_DRIFT_REPORT.md`:** auditaron la paridad exacta entre `SPEC.md`, los casos de uso de `datamesh-sdk` y las suites multi-lenguaje tras la auditoría de deriva.
+- **`ROADMAP.md` (`RES-P0-01`–`RES-P0-11` y `RES-P2-03`):** verificó el cierre completo de los hitos de endurecimiento `v0.4.1` (runtime `428`/DPoP/PKI/`AuditEscrow`, DuckDB AST `json_serialize_sql`, `ns/v0.4.jsonld`, MCP `2025-03-26` + `okf.context_isolation`, `SearchPort` y portal sin proxies CORS inseguros).

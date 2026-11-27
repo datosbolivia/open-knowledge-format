@@ -1,0 +1,371 @@
+# MARCO PRÁCTICO {#sec-cap3}
+
+## Introducción, Acoplamiento DSRM + SDD y Perfiles de Conformidad {#sec-practico-intro}
+
+Mientras el @sec-cap1, el @sec-cap2, el @sec-cap4 y el @sec-cap5 privilegian una exposición accesible para lectores interdisciplinarios, el presente capítulo documenta **en toda su profundidad ingenieril** la génesis, el análisis de requisitos, el diseño arquitectónico, la construcción del software y la verificación empírica del ecosistema **OKF/ODKF v0.4.1**. En consonancia con la @sec-metodologia, las seis actividades de la **Metodología de Investigación en Ciencia del Diseño (DSRM)** [@peffers2007] se ejecutan mediante cuatro fases prácticas incrementales gobernadas por **Diseño Guiado por Especificación (*Specification-Driven Design*, SDD)** [@w3cqaspecgl; @meyer1992] y respaldadas por **34 Registros de Decisiones de Arquitectura (ADRs)**.
+
+Bajo SDD, la especificación normativa (`open-knowledge-format/SPEC.md` y sus RFCs) actúa como **única fuente de verdad (*Single Source of Truth*, SSOT)**: las implementaciones ejecutables en Go, Python, TypeScript/WASM, R y Astro no inventan contratos propios, sino que materializan proyecciones verificables e intercambiables de la especificación. La @tbl-dsrm-artefactos sintetiza los cuatro artefactos científicos producidos conforme a la taxonomía clásica de @march1995.
+
+| Artefacto DSRM [@march1995] | Concreción Ingenieril en OKF / ODKF v0.4.1 | Respaldo Verificado en Repositorios |
+|:-----------------------|:-----------------------|:-----------------------|
+| **1. Constructos** | Lenguaje ubicuo DDD: *Open Knowledge Bundle*, *Concept Document*, `ResourceTriad` (6 notaciones unificadas por gramática EBNF), capas de acceso (`L0`–`L3`), niveles de garantía (`LoA-0`..`LoA-3`), estados ortogonales (`AuthenticityStatus` vs. `TrustTier`), taxonomía multimodal (`ResourceNature`) y envolvente `_extras`. | `open-knowledge-format/SPEC.md`; `src/domain/*.go` |
+| **2. Modelos** | Contexto implícito W3C YAML-LD (`ns/v0.4.jsonld`), esquemas JSON Schema/PKI (`okf-concept.v0.4.schema.json`, `pki_profiles.yaml`), Arquitectura Hexagonal (*Ports & Adapters*), estratificación sobre el Modelo OSI L1–L7, protocolo P2P (`RFC-0001`), acceso gobernado (`RFC-0002`) y estado operacional SQLite (`metadata.db`). | `open-knowledge-format/schemas/`; `docs/rfcs/`; `datamesh-sdk/docs/reference/ARQUITECTURA.md` |
+| **3. Métodos** | Reglas `PE1`–`PE5` y `OE1`–`OE8`, traducción biyectiva `W3C + _extras`, protocolo de consentimiento `428` + DPoP (RFC 9449) + `OKF-Receipt`, sellado `AuditEscrow` (X25519+HKDF-SHA256+AES-256-GCM), validación AST SQL (`json_serialize_sql`) y alineación semántica `ValueLabel -> SKOS`. | `src/domain/{validator,knowledge_export,layers,pki,crypto,policy}.go`; `datamesh/domain/sql_ast.py` |
+| **4. Instanciaciones** | Binario estático `okf` (`CGO_ENABLED=0`), biblioteca C-ABI `libdatamesh.so`, módulo WebAssembly `datamesh.wasm`, SDKs Python (`ThreadingHTTPServer`, DuckDB AST, SQLite WAL, `SearchPort`, MCP `2025-03-26`), TypeScript y R, y Portal Astro/Electron `catalogo-datamesh` con 24 nodos bolivianos reales. | `open-knowledge-format/bin/`; `datamesh-sdk/bindings/`; `catalogo-datamesh/` |
+
+: Taxonomía de artefactos DSRM materializados en el ecosistema OKF/ODKF v0.4.1. {#tbl-dsrm-artefactos}
+
+Siguiendo las directrices **W3C QA Framework: Specification Guidelines (SpecGL)** [@w3cqaspecgl] y las palabras clave normativas **IETF RFC 2119 / RFC 8174** [@rfc2119; @rfc8174], la especificación evita imponer una barrera todo-o-nada mediante **tres perfiles acumulativos de conformidad** (`docs/SPECIFICATION_DRIVEN_DESIGN.md`):
+
+1.  **Perfil Nivel 0 (`level-0-core` — Core Knowledge Bundle):** define un contenedor mínimo libre de herramientas especializadas (`SPEC.md` §§1–13). Basta con archivos Markdown UTF-8 dotados de *frontmatter* YAML con campo obligatorio `type`, enlaces cruzados, archivos reservados `index.md` y `log.md`, procedencia (`sources`), ciclo de vida (`generated`, `verified`, `status`, `stale_after`) y declaración informativa de cómputos atestados. No exige motor SQL ni red.
+2.  **Perfil Nivel 1 (`level-1-contracts` — Data Product & Contracts):** incorpora contratos sintácticos por referencia (`contracts`: Frictionless DataPackage, DCAT v3, OpenAPI 3.1, CWL), direccionamiento por tríadas canónicas, anclajes ontológicos `skos`, unidades físicas **QUDT/UCUM**, evolución semántica SemVer (`okf diff`), cómputo atestado (`okf attest`) y gobernanza `zero_microdata` con $k$-anonimato (`min_group_size`).
+3.  **Perfil Nivel 2 (`level-2-sovereign` — Sovereign Federated / P2P):** añade resolución `okf://` y DNS Soberano (`<dataset>.<resource>@<catalog>`), extracción selectiva en archivos compuestos (`#fragment` vía HTTP Range RFC 7233), firmas digitales asimétricas (`eddsa-jcs-2022`), acceso gobernado `RFC-0002` (`L0`–`L3`) y red P2P opcional (`RFC-0001`).
+
+Formalmente, la sintaxis de direccionamiento unificada en SDD se define mediante gramática libre de contexto **Extended Backus-Naur Form (EBNF)** [@iso14977; @rfc3986]:
+
+``` ebnf
+Address             = SovereignDNSAddress | CanonicalURI | TriadAddress | BundlePath ;
+SovereignDNSAddress = DatasetId , "." , ResourceId , "@" , CatalogDomain , [ Fragment ] ;
+CanonicalURI        = "okf://" , CatalogId , "/" , DatasetId , "/" , ResourceId , [ Fragment ] ;
+TriadAddress        = [ CatalogId , ":" ] , DatasetId , ":" , ResourceId , [ Fragment ] ;
+Fragment            = "#" , PathSegment , { "/" , PathSegment } ;
+Identifier          = ( Letter | "_" ) , { Letter | Digit | "_" | "-" } ;
+```
+
+## Génesis del Diseño: Cómo se Llegó a la Arquitectura OKF/ODKF a Partir de Diez Problemáticas Reales {#sec-genesis-diseno}
+
+Una de las preguntas centrales ante todo estándar nuevo es *por qué existe y qué decisiones progresivas obligaron a tomar su forma definitiva*. El diseño **OKF/ODKF v0.4.1** no surgió como un ejercicio teórico aislado ni como una copia de marcos corporativos europeos; por el contrario, emergió de manera inductiva y deductiva al intentar resolver un problema práctico concreto en Bolivia: **cómo permitir que un investigador, un periodista o un sistema automatizado descubran, combinen y verifiquen datos públicos bolivianos reales desde Git, HTTP o discos locales sin levantar servidores costosos ni perder contexto semántico**.
+
+Cada obstáculo encontrado en el camino fue aislado formalmente en `open-knowledge-format/docs/problemas/` siguiendo el estilo de grupos de trabajo W3C/IETF. De esa evolución nacieron **diez problemáticas estructurales** que impulsaron cuatro generaciones sucesivas de la arquitectura (`v0.1` $\rightarrow$ `v0.2` $\rightarrow$ `v0.3` $\rightarrow$ `v0.4.1`), resumidas visualmente en la @fig-genesis-evolucion y sistematizadas en la @tbl-genesis-problematicas.
+
+```{mermaid}
+%%| label: fig-genesis-evolucion
+%%| fig-cap: "Ruta evolutiva e inductiva de diseño: desde archivos sueltos sin contexto (v0.1) y las diez problemáticas arquitectónicas (v0.2–v0.3) hasta la gobernanza criptográfica integral RFC-0002 (v0.4.1)."
+flowchart LR
+    P0["Problema Inicial en Bolivia: Tablas CSV/PDF sueltas sin diccionario, firma ni privacidad"] --> E1["Etapa I (v0.1 -> v0.2): Contenedor Markdown + Prob. 01-04 (Federacion, CID, DDD, ZIP Range)"]
+    E1 --> E2["Etapa II (v0.2 -> v0.3): Prob. 05, 07, 08, 09 (DNS Soberano, llms.txt, W3C+_extras, LLM Wiki + MCP)"]
+    E2 --> E3["Etapa III (v0.3 Hardening): Prob. 06 y 10 + Auditoria Spec/Codebase (PE/OE, OE6/OE7, SQLite WAL, IPC)"]
+    E3 --> E4["Etapa IV (v0.4.1): RFC-0002 (L0-L3, 428->DPoP->Escrow), PKI firmadigital.bo, DuckDB AST y SearchPort"]
+
+    style P0 fill:#fff4e5,stroke:#d97706,stroke-width:2px
+    style E1 fill:#eef6ff,stroke:#2563eb,stroke-width:2px
+    style E2 fill:#eef6ff,stroke:#2563eb,stroke-width:2px
+    style E3 fill:#f3e8ff,stroke:#7c3aed,stroke-width:2px
+    style E4 fill:#ecfdf5,stroke:#059669,stroke-width:2px
+```
+
+### Etapa I: De Archivos Sueltos y Portales Frágiles a Federación Verificable (`v0.1` $\rightarrow$ `v0.2`) {#sec-genesis-etapa1}
+
+El punto de partida (`v0.1`) consistió en empaquetar cada conjunto de datos como una carpeta autocontenida legible por personas mediante Markdown y metadatos YAML (`index.md`, documentos de concepto y `log.md`). Sin embargo, al conectar múltiples instituciones bolivianas surgieron de inmediato cuatro limitaciones críticas (`Prob. 01` a `Prob. 04`):
+
+1.  **Paradoja del catálogo central y riesgo de bucles (`Prob. 01` — Federación Recursiva):** replicar un índice central único tipo CKAN recreaba el cuello de botella estatal tradicional. La alternativa adoptada fue permitir que cada catálogo apunte recursivamente a subcatálogos soberanos siguiendo **W3C DCAT v3** (`dcat:Catalog`, `dcat:inCatalog`), incorporando conjuntos de visitados y un límite estricto de profundidad ($MAX\_DEPTH = 8$) para evitar ciclos infinitos en grafos federados.
+2.  **Duplicación física cuando dos catálogos citan el mismo dato (`Prob. 02` — Sindicación y Co-referencia):** un catálogo universitario de epidemiología y otro municipal ambiental necesitaban referenciar los mismos datos del INE o calidad del aire sin duplicar gigabytes. Se introdujo la separación DCAT entre `dcat:CatalogRecord` (ficha local de sindicación) y el recurso apuntado (`foaf:primaryTopic`), vinculada a `owl:sameAs` y direccionamiento inmutable por contenido (**CID SHA-256**).
+3.  **Confusión entre conjuntos de datos estáticos y servicios vivos (`Prob. 03` — Jerarquía Dataset/Recurso):** las tablas históricas del Censo no comparten ciclo de vida con lecturas horarias del CNDC ni con APIs REST. Aplicando **Domain-Driven Design (DDD)** [@evans2003], se modeló el `Dataset` como *Aggregate Root* y *Bounded Context*, distinguiendo explícitamente `StaticDistribution` frente a `DynamicDataService` con políticas de frescura (`stale_after`) y respaldo en caché local.
+4.  **Descarga obligatoria de archivos comprimidos gigantes (`Prob. 04` — Recursos Compuestos ZIP/TAR):** numerosos organismos publican cientos de megabytes comprimidos en un `.zip` cuando el investigador solo necesita una tabla interior. Se adoptó direccionamiento RFC 3986 con fragmentos (`archivo.zip#subruta.parquet`) combinado con peticiones HTTP parciales *zero-copy* (**RFC 7233 `Range`**) [@rfc7233], leyendo primero el directorio central del ZIP y extrayendo únicamente el bloque comprimido requerido.
+
+### Etapa II: Direccionamiento Soberano, Legibilidad Tripartita y Agentes IA (`v0.2` $\rightarrow$ `v0.3`) {#sec-genesis-etapa2}
+
+Resuelta la estructura física y de federación, la experimentación reveló un segundo grupo de problemas (`Prob. 05`, `Prob. 07`, `Prob. 08` y `Prob. 09`) centrados en cómo humanos, máquinas y modelos de lenguaje descubren e interpretan la información sin perder atributos:
+
+1.  **Dependencia de URLs frágiles y dominios centralizados (`Prob. 05` — DNS Soberano y P2P):** cuando un ministerio reestructura su sitio web, todas las URLs históricas se rompen (*link rot*). Inspirándose en métricas DHT tipo Kademlia [@maymounkov2002] e identidades criptográficas, se formalizó el **DNS Soberano** (`<dataset>.<resource>@<catalog>`, además de `okf://`), desacoplando la identidad lógica del dato respecto a su ubicación física temporal (`RFC-0001`).
+2.  **Desajuste de costos entre portales monolíticos y despliegue en minutos (`Prob. 07` — Legibilidad Tripartita y `llms.txt`):** exigir Docker, PostgreSQL y Solr impedía que un laboratorio universitario publicara sus datos en una tarde. Adoptando el patrón minimalista `llms.txt` [@howard2024] más archivos Markdown/JSON-LD estáticos en Git, cualquier entidad pasó a publicar un catálogo funcional legible por humanos, motores SQL y LLMs en menos de cinco minutos a costo **\$0 USD**.
+3.  **Pérdida silenciosa de metadatos al traducir estándares (`Prob. 08` — Cuerpo Markdown y Biyección `W3C + _extras`):** los traductores convencionales entre CKAN, Frictionless, STAC y DCAT destruían campos específicos del estándar origen. Para erradicar esa pérdida sin acoplar el núcleo a diez formatos propietarios, se diseñó el **pivote algebraico biyectivo `W3C + _extras.<namespace>`** sobre YAML-LD implícito (`ns/v0.4.jsonld`), respaldado por pruebas estrictas de ida y vuelta (*round-trip*).
+4.  **Alucinaciones de modelos de lenguaje y amnesia entre sesiones (`Prob. 09` — Grafo de Conocimiento Markdown y MCP):** inspirándose en la arquitectura cognitiva de *LLM Wiki* (grafos Markdown interconectados con `log.md`) y el protocolo **MCP** [@mcp2025], se dotó al SDK de un servidor MCP semántico de doble modo que obliga al agente a consultar primero la estructura del producto de datos antes de formular consultas.
+
+### Etapa III: Contratos, Linaje Automatizado y Endurecimiento de Auditoría (`v0.3`) {#sec-genesis-etapa3}
+
+Al someter la versión `v0.2`–`v0.3` a casos reales de analítica y privacidad, surgieron los dos últimos desafíos (`Prob. 06` y `Prob. 10`) y se ejecutó una auditoría profunda (`docs/designs/okf-v0.3-spec-hardening.md` y `okf-v0.3-codebase-audit-remediation.md`):
+
+1.  **Fuga de microdatos y rotura silenciosa de esquemas (`Prob. 06` — Contratos y `zero_microdata`):** en lugar de inventar otro lenguaje de esquemas, OKF actuó como **meta-índice de contratos (`contracts[]`)** referenciando Frictionless Table Schema, OpenAPI 3.1 y CWL, e incorporó políticas `zero_microdata` con $k$-anonimato ($k \ge 5$) [@sweeney2002] y validación normativa `PE1–PE5` / `OE1–OE5`.
+2.  **Desfase entre el código ETL real y la documentación (`Prob. 10` — Ejecutor Monitoreado y `metadata.db`):** si un analista edita su script en Python, la documentación estática queda obsoleta. Se creó `okf run` junto con el canal IPC `OKF_PROVENANCE_OUT` (eventos JSONL capturados automáticamente durante la ejecución) y se particionó estrictamente la configuración humana versionable (`okf.yaml`, `trust.yaml`) del estado operacional embebido en SQLite WAL (`metadata.db`, ver @apx-estado-conectores).
+3.  **Auditoría de endurecimiento `v0.3`:** detectó siete defectos críticos de deriva entre `SPEC.md`, Go y Python (expresiones regulares `RULE-08`/`RULE-09` incompatibles con todas las tríadas, riesgo de explosión cartesiana al unir por `skos:closeMatch`, ausencia de bloqueo SSRF y *Zip Slip*, y bloques Markdown mal cerrados). La remediación consolidó las guardas **`OE6` (anti-SSRF en red)**, **`OE7` (contención de rutas en raíz)** y el filtrado estricto de joins solo por correspondencias exactas.
+
+### Etapa IV: Gobernanza Criptográfica Real y Cierre de Brechas (`v0.4.0` $\rightarrow$ `v0.4.1`) {#sec-genesis-etapa4}
+
+El diseño `v0.4` incorporó el protocolo **RFC-0002** para resolver tres problemas pendientes de interoperabilidad nacional en Bolivia: acceder sin servidores en `L0`, impedir SQL abierto en `L1`, asegurar agregaciones protegidas en `L2`, resguardar datos nominales en `L3`, eliminar la **"fatiga de PIN"** en tokens físicos PKCS#11 (*Jacobitus Total* / `firmadigital.bo`) sin dar jamás llaves privadas a agentes de IA, y respetar la **ortogonalidad entre autenticación y autorización**. Posteriormente, la auditoría de brechas `ROADMAP.md` (`RES-P0-01` a `RES-P0-11` y `RES-P2-03`) derivó en el endurecimiento integral **`v0.4.1`**, donde se cablearon en runtime DPoP (`RFC 9449`), `Content-Digest` (`RFC 9530`), `CRLCache` multi-CA, `AuditEscrow` real en SQLite WAL, validación SQL mediante **AST real de DuckDB (`json_serialize_sql`)**, puerto **`SearchPort`**, contexto embebido `ns/v0.4.jsonld`, aislamiento **`okf.context_isolation`** en MCP `2025-03-26` y eliminación de proxies CORS públicos en `catalogo-datamesh`.
+
+### Alternativas Descartadas y Compensaciones de Diseño (*Trade-Offs*) {#sec-genesis-tradeoffs}
+
+La @tbl-genesis-problematicas resume cómo cada problemática derivó en un artefacto concreto del ecosistema (profundizado en el @apx-problematicas). Entre las decisiones ingenieriles más relevantes destacan cinco rechazos deliberados frente a enfoques ingenuos:
+
+- **Rechazo de un *broker* central estilo Gaia-X/CKAN en el núcleo:** imponía costo operativo mayor a \$20.000 USD/año y punto único de falla; se sustituyó por repositorios estáticos federados (`L0`) más nodos livianos bajo demanda (`L1`–`L2`).
+- **Rechazo de dependencias pesadas en el núcleo Go (`go.mod`):** incrustar drivers SQL (`libpq`), motores C++ o frameworks web hubiera roto la portabilidad C-ABI (`libdatamesh.so`) y WebAssembly (`datamesh.wasm`). El núcleo compila con **`CGO_ENABLED=0`** y una sola dependencia externa (**`gopkg.in/yaml.v3`**), manteniendo \~20.1 KLOC livianas y auditables.
+- **Rechazo de FastAPI/Uvicorn en el servidor Python por defecto:** introducir dependencias ASGI externas complicaba instalaciones herméticas y entornos académicos mínimos; se implementó sobre **`http.server.ThreadingHTTPServer`** de la biblioteca estándar de Python con concurrencia segura y puente directo C-ABI hacia Go.
+- **Rechazo de validación SQL mediante expresiones regulares (*RegEx*):** cláusulas analíticas modernas de DuckDB como `QUALIFY`, `PIVOT`, `COLUMNS()`, funciones tabla (`read_csv`, `http_get`) o trucos de comentarios evaden listas negras basadas en RegEx. Se reemplazó íntegramente por inspección del **árbol sintáctico real (`json_serialize_sql`)**.
+- **Rechazo de firma humana por cada consulta HTTP:** obligar a un investigador a ingresar el PIN de su token `firmadigital.bo` en cada consulta rompe el trabajo analítico y empuja a desactivar controles. El protocolo en dos pasos de `RFC-0002` concentra la firma humana una sola vez cada 15–30 minutos (`PolicyGrant`) y delega las consultas subsecuentes en llaves efímeras en RAM ligadas vía **DPoP (RFC 9449)**.
+
+| N.º | Problemática Formalizada (`docs/problemas/`) | Solución Estructural Adoptada en OKF / ODKF | Versión |
+|:-----------:|:----------------------|:----------------------|:-----------:|
+| **01** | Federación recursiva de catálogos e inter-referenciación | Grafos `dcat:Catalog`/`inCatalog` con corte anti-ciclos y cota `MAX_DEPTH=8` | `v0.2` |
+| **02** | Sindicación Many-to-Many y desduplicación física | `dcat:CatalogRecord` + `foaf:primaryTopic` + `owl:sameAs` + CID SHA-256 | `v0.2` |
+| **03** | Jerarquía Dataset/Recurso y dualidad estático/dinámico | Modelado DDD (`DataProductAggregate`), `StaticDistribution` vs. `DynamicDataService` | `v0.2` |
+| **04** | Recursos compuestos y archivos comprimidos anidados | Fragmentos `#subruta` + extracción *zero-copy* vía HTTP Range (`RFC 7233`) + defensa *Zip Slip* | `v0.2` |
+| **05** | Red P2P, DNS Soberano y tolerancia a corte de enlaces | Sintaxis `<ds>.<res>@<cat>`, `okf://`, registros `RFC-0001` y Kademlia DHT opcional | `v0.2` |
+| **06** | Contratos sintácticos y gobernanza cero-microdatos | Contratos por referencia (`Frictionless`/`OpenAPI`/`CWL`) + `ODRL/DPV` ($k \ge 5$) | `v0.2–0.4` |
+| **07** | Legibilidad tripartita (Humano/Máquina/IA) y catálogos ligeros | Markdown + YAML-LD + `/llms.txt` + publicación estática Git/Pages a costo cero | `v0.2` |
+| **08** | Traducción sin pérdida entre estándares internacionales | Núcleo semántico `ns/v0.4.jsonld` + envolvente biyectiva `_extras.<formato>` | `v0.3–0.4` |
+| **09** | Grafo Markdown cognitivo (`LLM Wiki`) y MCP semántico | Grafo bidireccional `index.md`/`log.md` + MCP `2025-03-26` + aislamiento `L3` | `v0.3–0.4` |
+| **10** | Ejecución monitoreada, linaje en vivo y estado operacional | `okf run` + IPC `OKF_PROVENANCE_OUT` JSONL + SQLite WAL `metadata.db` + `RFC-0002` | `v0.3–0.4.1` |
+
+: Síntesis evolutiva de las diez problemáticas fundacionales y su materialización en el estándar (@apx-problematicas). {#tbl-genesis-problematicas}
+
+## Fase de Análisis {#sec-fase-analisis}
+
+### Especificación de Requisitos Funcionales y No Funcionales {#sec-requisitos}
+
+A partir de las diez problemáticas analizadas, el diagnóstico institucional boliviano y las normas W3C/IETF/ISO aplicables, se formalizaron **15 Requisitos Funcionales (`RF-01`–`RF-15`)** y **12 Requisitos No Funcionales (`RNF-01`–`RNF-12`)** vinculados a las cláusulas normativas **`PE1`–`PE5`** (*Producer Enforcement*) y **`OE1`–`OE8`** (*Operational Enforcement*):
+
+- **`RF-01`–`RF-04` (Descubrimiento, Validación y Semántica):** descubrimiento federado multicatálogo (`llms.txt`, `/.well-known/okf.json`, `/catalog.jsonld`), resolución determinista de las 6 formas de `ResourceTriad` (`ResourceTriad` RFC 3986 / DNS Soberano), validación normativa de *bundles* (`PE1`–`PE5`, `OE1`–`OE8`) y traducción biyectiva sin pérdida `W3C + _extras` entre seis estándares (OKF, W3C DCAT v3 JSON-LD, CKAN Action API v3, Frictionless DataPackage, STAC y Schema.org), más puente `--via` para XML/binarios (`ISO 19115`, `SDMX`).
+- **`RF-05`–`RF-09` (Analítica Columnar, Caché, Conectores y Linaje):** ejecución SQL polimórfica vía DuckDB/Apache Arrow sobre Parquet, CSV, JSON y archivos ZIP (`#fragment`), almacenamiento adaptativo remoto-primero (Local, GitHub, HTTP Range, S3/MinIO, Kaggle) con caché autocurativa en SQLite WAL (`metadata.db`), conectores de cosecha (`CKAN`, `GeoServer/OGC`) con defensa XXE, seguimiento automático de linaje `PROV-O` (`okf run` / `@track_lineage`) y compilación *fail-fast* de joins transversales por `skos:exactMatch`.
+- **`RF-10`–`RF-13` (Criptografía, Gobernanza RFC-0002 y Despacho):** verificación ortogonal `eddsa-jcs-2022` (RFC 8785 JCS sobre frontmatter + cuerpo UTF-8), compilación ODRL 2.2 / DPV (`zero_microdata`, $k \ge 5$, fallo cerrado `422`), protocolo de consentimiento en dos pasos (`428 -> /okf/v1/grants -> DPoP RFC 9449 -> OKF-Receipt`), bóveda cifrada `AuditEscrow`, verificación PKI X.509 *fail-closed* multi-CA (`bo-adsib-ley164`, `bo-ciudadania-digital`, eIDAS, ICP-Brasil) y despacho seguro de herramientas (`okf-cli`, `openapi`, `sparql`).
+- **`RF-14`–`RF-15` (Búsqueda Facetada, MCP y Portal Soberano):** puerto `SearchPort` (Typesense REST, SQLite FTS5 BM25 e InMem) con bloqueo `fail-closed` para datos `L3`, servidor MCP `2025-03-26` (Streamable HTTP + `stdio`, sesiones `Mcp-Session-Id`, SSE, `elicitation/create` y `okf.context_isolation`), y portal web/escritorio (`catalogo-datamesh`) con navegación grafo tipo Obsidian bilingüe (137 claves ES/EN) y exposición JSON-LD.
+
+Los **12 Requisitos No Funcionales** exigen: defensa anti-SSRF con bloqueo CIDR en red (`RNF-01`, `OE6`), contención en raíz anti-*Zip Slip* y subprocesos sin shell `shell=False` (`RNF-02`, `OE7`), comportamiento *fail-closed* determinista ante políticas desconocidas, CRL expirada o indexación `L3` (`RNF-03`), seudonimización sin PII y custodia cifrada (`RNF-04`), biyección exacta sin borrado de atributos (`RNF-05`), analítica columnar cero-copia (`RNF-06`), portabilidad con 1 dependencia externa en Go (`RNF-07`), aislamiento hexagonal del dominio (`RNF-08`), concurrencia SQLite WAL con `busy_timeout = 5000` (`RNF-09`), ergonomía de fachada en 1 línea (`RNF-10`), canonicalización determinista RFC 8785 (`RNF-11`) y neutralidad de proveedor de identidad mediante `auth_governance` (`RNF-12`).
+
+### Alineamiento con EIF en Cuatro Niveles, Actores y Casos de Uso {#sec-casos-uso}
+
+De acuerdo con `docs/INTEROPERABILIDAD_EN_CUATRO_NIVELES.md`, los requisitos cubren las cuatro dimensiones del Marco Europeo de Interoperabilidad [@eif2017]: **Técnica** (HTTP Range RFC 7233, C-ABI/WASM, DuckDB zero-copy), **Sintáctica** (YAML frontmatter, JSON Schema Draft 2020-12, Frictionless, OpenAPI 3.1, Parquet), **Semántica** (YAML-LD `ns/v0.4.jsonld`, DCAT v3, SKOS/Wikidata, QUDT/UCUM, traducción `W3C + _extras`) y **Organizativa/Jurídica** (ODRL 2.2, DPV, `zero_microdata`, RFC-0002, `AuditEscrow`, PKI `firmadigital.bo`). El comportamiento completo del sistema articula **5 actores** (*Consumidor/Investigador*, *Publicador/Custodio*, *Ingeniero de Datos/ETL*, *Auditor/Fiscalizador Legal* y *Agente IA / Host MCP*), **5 *Bounded Contexts* DDD** y **37 Casos de Uso (`CU-01`–`CU-37`)** detallados en el @apx-casos-uso.
+
+## Fase de Diseño: Arquitectura Hexagonal y Exposición por Capas (Modelo OSI) {#sec-fase-diseno}
+
+### Correspondencia Capa por Capa con el Modelo de Referencia OSI (ISO/IEC 7498-1) {#sec-modelo-osi}
+
+Con el objeto de exponer con máximo rigor técnico la arquitectura integral del ecosistema desde la persistencia de bytes hasta la interfaz ciudadana y de agentes IA, la @tbl-mapeo-osi y la @fig-pila-osi-okf organizan todos los módulos reales de `open-knowledge-format`, `datamesh-sdk` y `catalogo-datamesh` en correspondencia directa con las siete capas del **Modelo de Referencia OSI (ISO/IEC 7498-1)** [@iso7498]:
+
+1.  **Capa 1 — Física y Almacenamiento Persistente:** resuelve el soporte material de los datos y metadatos sin exigir gestores RDBMS corporativos. Incluye documentos Markdown/YAML en repositorios Git (DAG inmutable), distribuciones columnares Apache Parquet/GeoParquet/CSV/ZIP en disco local o almacenamiento compatible S3/MinIO, la base operacional local **SQLite 3 en modo WAL** (`metadata.db`), y `FileGovernanceStore` con escritura atómica POSIX `0600` para claves y nonces del nodo.
+2.  **Capa 2 — Enlace de Datos, Contención e Integridad por Trama:** asegura que cada unidad o paquete leído íntegra o parcialmente sea auténtico y no escape del perímetro local. Implementa la cláusula **`OE7`** (`domain.IsPathWithinRoot`, rechazo de *Path Traversal* y *Zip Slip* `..`), verificación de digests **SHA-256** (`data_hash_sha256`), cabeceras **HTTP `Content-Digest` (RFC 9530)** [@rfc9530], revalidación condicional `ETag`/`304 Not Modified`, extracción selectiva de bloques ZIP (`ExtractZIPMember` / `zip_extractor.py`) y encadenamiento criptográfico inalterable `prev_receipt_hash` en recibos y registros de auditoría.
+3.  **Capa 3 — Red, Enrutamiento Federado y Perímetro anti-SSRF:** provee direccionamiento lógico independiente de servidores específicos y defensa de perímetro en tráfico saliente (*egress*). Materializa la gramática unificada `ResourceTriad` (`domain/triad.go`), resolución DNS Soberana (`<ds>.<res>@<cat>`, `RFC-0001`), descubrimiento `/.well-known/okf.json` (**RFC 8615**) [@rfc8615], parsers bilingües `llms.txt` (`llmstxt_resolver.go`), y el bloqueador anti-SSRF **`OE6`** en `netguard/safedialer.go` / `datamesh/net.py` (`IsBlockedIP`, denegando siempre rangos link-local `169.254.0.0/16` y `fe80::/10` de metadatos cloud e intranets RFC 1918 por defecto).
+4.  **Capa 4 — Transporte, Canales Seguros y Puentes Binarios:** garantiza transporte confiable, resistencia ante ataques *DNS Rebinding* y puentes binarios cero-copia entre lenguajes. En red emplea `netguard.NewSafeHTTPClient` (`OE6-SAFE-DIAL` validando la IP conectada en el instante real del *dial* TCP y limitando redirecciones `<= 5`), HTTP/1.1–3 sobre TLS 1.3, mTLS (**RFC 8705**), lectura parcial por rangos de bytes (**RFC 7233**), *Server-Sent Events* (`text/event-stream`) para notificaciones MCP, y `http.server.ThreadingHTTPServer` en Python. Entre procesos y lenguajes en un mismo host provee **C-ABI (`libdatamesh.so`, `cshared/exports.go`, `ctypes`)** y **WebAssembly (`datamesh.wasm`, `wasm/main_wasm.go`)** compilados desde el mismo núcleo Go.
+5.  **Capa 5 — Sesión, Consentimiento `428`, DPoP y PKI Nacional:** gobierna el ciclo completo de negociación de acceso autorizado, vinculación criptográfica de sesión y revocación de certificados. Implementa el **protocolo en dos pasos de RFC-0002** (`httpserver/grants.go`, `datamesh/server.py`), persistencia de `nonce` (128 bits con TTL), emisión de `PolicyGrant` ligado a huella JWK **RFC 7638 (`cnf.jkt`)** [@rfc7638], verificación **DPoP (RFC 9449)** [@rfc9449] con registro anti-*replay* `jti` en SQLite WAL (`used_dpop_jtis`), firmas HTTP **RFC 9421** [@rfc9421], sesiones MCP con cabecera `Mcp-Session-Id` y validación de `Origin`, y el verificador X.509/CRL **RFC 5280** [@rfc5280] (`domain/pki.go` `CRLCache` indexado como `profileID:issuerCertHash` + pinning SHA-256 de raíces + respuesta *fail-closed* `HTTP 503 ERR_REVOCATION_DATA_STALE` si la CRL caduca).
+6.  **Capa 6 — Presentación, Semántica W3C, Canonicalización y Confidencialidad:** transforma datos y metadatos entre representaciones comprensibles y asegura su confidencialidad e interoperabilidad sin pérdida. Incluye el contexto implícito **W3C YAML-LD v0.4** (`ns/v0.4.jsonld`, `urn:okf:ns:v0.4#`), el traductor biyectivo **`W3C + _extras`** (`knowledge_export.go`, `translator.py`), validación JSON Schema Draft 2020-12 (`okf-concept.v0.4.schema.json`), canonicalización determinista JSON **RFC 8785 (JCS)** [@rfc8785], firmas W3C **`eddsa-jcs-2022`** [@rfc8032; @w3ceddsajcs], bóveda de auditoría **`AuditEscrow`** cifrada con **X25519 (RFC 7748) + HKDF-SHA256 (RFC 5869) + AES-256-GCM** [@rfc7748; @rfc5869; @nist80038d], seudonimización `HMAC-SHA256`, compilador de políticas ODRL 2.2/DPV (`policy.go`) e intercambio columnar en memoria Apache Arrow.
+7.  **Capa 7 — Aplicación, Analítica AST, Búsqueda, MCP y Portal Ciudadano:** expone las capacidades finales hacia humanos, científicos de datos y agentes de IA. Comprende el binario CLI `okf`, la fachada de una línea en Python (`import datamesh as dm`), TypeScript y R, el motor analítico DuckDB protegido por validación AST (`datamesh/domain/sql_ast.py`), el puerto hexagonal de búsqueda facetada **`SearchPort`** (Typesense REST + SQLite FTS5 BM25 + adaptador en memoria) con rechazo *fail-closed* de recursos `L3`, el servidor **MCP `2025-03-26`** (`elicitation/create` y cabecera `X-OKF-LLM-Context: local-only`), y la aplicación **Astro 5.4 / Electron 35 `catalogo-datamesh`** (explorador tipo Obsidian bilingüe, `/llms.txt`, `/catalog.jsonld`, sin proxies CORS inseguros para capas protegidas).
+
+| Capa OSI | Responsabilidad en OKF / DataMesh | Estándares y Protocolos | Módulos Reales Implementados |
+|:-----------------|:-----------------|:-----------------|:-----------------|
+| **L1 — Física / Almacenamiento** | Persistencia inmutable de archivos y estado local/objeto sin infraestructura obligatoria. | Git DAG, Apache Parquet/GeoParquet/CSV/ZIP, SQLite 3 WAL, S3/MinIO, escritura atómica POSIX `0600`. | `file_governance_store.go`, `local_storage.py`, `sqlite_lineage.py`, `sqlite_governance.py`, `s3_storage.py`, `catalogo-datamesh/knowledge/nodes/` |
+| **L2 — Enlace / Contención e Integridad** | Integridad por trama/archivo, confinamiento de rutas local y encadenamiento criptográfico. | `OE7` (anti-*Zip Slip* / *Path Traversal*), `SHA-256`, `Content-Digest` RFC 9530, `ETag`/`304`, *hash-chain* `prev_receipt_hash`. | `file_storage.go` (`resolveSafePath`), `bundle_graph.go` (`ExtractZIPMember`), `zip_extractor.py`, `FileGovernanceStore` / `SQLiteGovernanceStore` |
+| **L3 — Red / Federación y Perímetro SSRF** | Direccionamiento lógico de catálogos federados, resolución y filtrado de tráfico saliente (*egress*). | `ResourceTriad` (6 formas), DNS Soberano (`RFC-0001`), `/.well-known/okf.json` (RFC 8615), `llms.txt`, bloqueo CIDR `OE6` (`169.254.0.0/16`, `fe80::/10`, RFC 1918). | `domain/triad.go`, `netguard/safedialer.go` (`EgressPolicy`, `ValidateURL`), `llmstxt_resolver.go`, `datamesh/net.py`, `well_known.py` |
+| **L4 — Transporte / Canales y Puentes Binarios** | Transporte seguro anti-*DNS rebinding*, descarga parcial, streaming e IPC binario cero-copia. | HTTP/1.1–3, TLS 1.3, mTLS RFC 8705, HTTP Range RFC 7233, SSE (`text/event-stream`), `ThreadingHTTPServer`, C-ABI `ctypes` y WASM. | `netguard.NewSafeHTTPClient` (`OE6-SAFE-DIAL`, `CheckRedirect <= 5`), `httpserver/server.go`, `cshared/exports.go`, `wasm/main_wasm.go`, `go_bridge.py` |
+| **L5 — Sesión / Consentimiento 428, DPoP y PKI** | Negociación, prueba de posesión criptográfica, verificación PKI *fail-closed* y sesiones MCP. | RFC-0002 (`428` $\rightarrow$ `POST /okf/v1/grants` $\rightarrow$ `PolicyGrant`), **DPoP RFC 9449** (`cnf.jkt`, anti-replay `jti`), RFC 9421, X.509/CRL **RFC 5280** (`503` si expira), `Mcp-Session-Id`. | `httpserver/grants.go`, `domain/layers.go`, `domain/pki.go` (`CRLCache` multi-CA + pinning), `pki_profiles.yaml`, `server.py` |
+| **L6 — Presentación / Semántica, JCS y Escrow** | Interoperabilidad sintáctica/semántica, traducción sin pérdida, firma y confidencialidad de auditoría. | **W3C YAML-LD v0.4** (`urn:okf:ns:v0.4#`), DCAT 3/PROV-O/SKOS/ODRL 2.2/DPV 2.0, **RFC 8785 JCS**, **`eddsa-jcs-2022`**, **X25519+HKDF-SHA256+AES-256-GCM**, `HMAC-SHA256`, Apache Arrow. | `ns_v04.jsonld`, `knowledge_export.go`, `translator.py`, `crypto.go`, `layers.go` (`SealAuditEscrow`), `policy.go` (`zero_microdata`, $k \ge 5$) |
+| **L7 — Aplicación / CLIs, SDKs, DuckDB AST, SearchPort, MCP y Portal** | Interfaces analíticas, búsqueda facetada, despacho de herramientas y portal web ciudadano. | ANSI SQL / **DuckDB AST** (`json_serialize_sql`), **MCP `2025-03-26`** (`elicitation/create`, `X-OKF-LLM-Context: local-only`), Typesense REST / SQLite FTS5 BM25, Astro SSG. | `cmd/okf`, fachada `import datamesh as dm`, `sql_ast.py`, `duckdb_engine.py`, `SearchPort`, `mcp_server.py`, `catalogo-datamesh/src/` |
+
+: Correspondencia arquitectónica entre el Modelo de Referencia OSI (ISO/IEC 7498-1) y los módulos reales de OKF/ODKF v0.4.1. {#tbl-mapeo-osi}
+
+```{mermaid}
+%%| label: fig-pila-osi-okf
+%%| fig-cap: "Arquitectura estratificada OKF/ODKF sobre las 7 capas del Modelo OSI (ISO/IEC 7498-1) y su eje ortogonal de acceso RFC-0002 (L0–L3)."
+flowchart TB
+    subgraph OSI["Pila Tecnica de Referencia OSI — ISO/IEC 7498-1"]
+        direction TB
+        L7["L7 Aplicacion: CLI okf · SDK Python/TS/R · DuckDB AST Sandbox · SearchPort · MCP 2025-03-26 · Portal Astro"]
+        L6["L6 Presentacion: YAML-LD v0.4 · Traduccion W3C+_extras · RFC 8785 JCS · eddsa-jcs-2022 · AuditEscrow · Arrow"]
+        L5["L5 Sesion: RFC-0002 Grants 428 · DPoP RFC 9449 + Anti-Replay JTI · OKF-Receipt · Mcp-Session-Id · PKI CRL/OCSP"]
+        L4["L4 Transporte: HTTP/2-3 TLS 1.3 · SafeDialer OE6 · RFC 7233 Range · mTLS · SSE · C-ABI .so · WASM"]
+        L3["L3 Red: Federacion ResourceTriad · DNS Soberano RFC-0001 · Well-Known RFC 8615 · llms.txt · SSRF Egress Guard"]
+        L2["L2 Enlace: Contencion OE7 Anti-Zip-Slip · SHA-256 · Content-Digest RFC 9530 · Hash-Chain prev_receipt_hash"]
+        L1["L1 Fisica / Almacenamiento: Git DAG · Parquet/GeoParquet/CSV/ZIP · SQLite WAL · FileGovernanceStore 0600 · S3"]
+
+        L7 --> L6 --> L5 --> L4 --> L3 --> L2 --> L1
+    end
+
+    subgraph RFC["Eje Ortogonal de Acceso y Gobernanza RFC-0002"]
+        direction TB
+        G0["L0 Open Static — LoA-0: Lectura directa sin servidor"]
+        G1["L1 Attested — LoA-1+: Grants 428 + DPoP + Sin SQL libre"]
+        G2["L2 Governed SQL — LoA-2: DuckDB Sandbox + AST k>=5 + Escrow"]
+        G3["L3 Clean-Room G2G — LoA-3: QES ADSIB + CRL 503 + Sin LLM Externo + Sin Indexado"]
+
+        G0 --- G1 --- G2 --- G3
+    end
+
+    G0 -. "Perfil ligero L1-L4, L6-L7" .-> L4
+    G1 -. "Exige capa L5 Grants/DPoP" .-> L5
+    G2 -. "Exige L6 Escrow + L7 AST" .-> L6
+    G3 -. "Bloquea SearchPort y LLM nube" .-> L7
+```
+
+::: callout-important
+### Distinción Arquitectónica Crítica: 7 Capas Técnicas OSI vs. 4 Capas de Acceso RFC-0002 (`L0`–`L3`)
+
+En el proyecto coexisten dos estratificaciones **ortogonales** que no deben confundirse:
+
+1.  **Modelo OSI (`L1` a `L7`):** organiza la pila **técnica** de ingeniería del software (almacenamiento, integridad, enrutamiento, transporte, sesión, presentación y aplicación). Todo recurso atraviesa la pila técnica OSI de abajo hacia arriba según su medio de entrega.
+2.  **Protocolo RFC-0002 (`L0` a `L3`):** define el **nivel jurídico y criptográfico de gobernanza (`LoA-0` a `LoA-3`)** exigido por el recurso, determinando qué módulos OSI se activan en tiempo de ejecución: **`L0` (*Open Static*)** opera sin sesión `L5` sobre archivos abiertos (`allow_all`); **`L1` (*Attributed & Attested*)** activa `L5` (`PolicyGrant` + DPoP) pero bloquea SQL arbitrario (`HTTP 403 L1_RAW_SQL_PROHIBITED`); **`L2` (*Governed Aggregate Analytics*)** habilita SQL analítico sujeto al *sandbox* DuckDB AST ($k \ge 5$) y sellado `AuditEscrow`; y **`L3` (*Sovereign Clean-Room / G2G Nominal*)** exige firma cualificada (`firmadigital.bo` / eIDAS) con CRL *fail-closed*, prohíbe indexación en `SearchPort` (`L3_INDEXING_PROHIBITED`), impone cifrado extremo a extremo tipo JWE/CMS [@rfc7516; @rfc5652] y bloquea el envío de datos a LLMs externos (`X-OKF-LLM-Context: local-only`, `okf.context_isolation`).
+:::
+
+Asimismo, el modelo de identidad de `RFC-0002` establece la invariante de **ortogonalidad estricta entre autenticación y autorización** (`Authentication != Authorization`): poseer un certificado válido `LoA-3` jamás concede acceso implícito a ningún conjunto de datos. Toda solicitud protegida debe satisfacer simultáneamente:
+
+$$\text{Authorized}(\text{req}) \iff \big(\text{LoA}(\text{subject}) \ge \text{required\_loa}(R)\big) \land \big(\text{RevocationStatus} = \text{VALID}\big) \land \big(\text{PolicyAdhesionHash} = H_{\text{JCS}}(P)\big) \land \big(\text{CustodianACL} = \text{ALLOW}\big)$$
+
+Adicionalmente, mediante la cláusula **`auth_governance`**, cada nodo custodio decide de forma optativa qué esquemas acepta (`allowed_methods` entre `none`, `api_key`, `oauth2`, `oidc`, `ed25519`, `ssh_key`, `mtls`, `digital_signature_x509`, `document_approval`), qué proveedores nacionales/internacionales autoriza (`allowed_providers`, por ejemplo `["bo-adsib-ley164"]` o `["bo-ciudadania-digital"]`) y qué llaves públicas locales fija explícitamente (`allowed_public_keys`), evitando imposiciones de identidad centralizadas y asegurando el funcionamiento soberano incluso sin conexión a un IdP externo.
+
+### Flujo Transaccional en Capas L5–L7: Consentimiento `428`, DPoP, PKI y Audit Escrow {#sec-diseno-flujo-dpop}
+
+La @fig-flujo-rfc0002-dpop detalla la secuencia criptográfica implementada en el servidor Go (`httpserver/grants.go`, `httpserver/server.go`) y en el runtime Python (`datamesh/server.py`). En el **Paso 1** (una sola vez cada 15 a 30 minutos), el cliente recibe un desafío `HTTP 428 POLICY_CONSENT_REQUIRED` con `policy_jcs_sha256` y un `nonce` criptográfico de 128 bits almacenado en disco; el operador humano aprueba los términos y propósito W3C DPV (`elicitation/create` en hosts MCP, firma OpenSSH/Ed25519, certificado X.509 `firmadigital.bo` o aprobación JSON vía Ciudadanía Digital [@ageticciudadania]) ligando una **llave pública efímera Ed25519 generada en RAM (`cnf.jkt`)**. En el **Paso 2**, todas las consultas posteriores se firman en microsegundos con esa clave efímera mediante **DPoP (RFC 9449)**, digestión del cuerpo **RFC 9530 (`Content-Digest`)**, verificación de `jti` único anti-*replay*, aislamiento DuckDB AST, seudonimización `actor_pseudonym` en `audit_events` (cero PII), sellado paralelo `AuditEscrow` (**X25519+HKDF-SHA256+AES-256-GCM**) para fiscalización externa bajo llaves de Contraloría/Órgano Judicial y emisión del recibo bilateral encadenado **`OKF-Receipt`**.
+
+```{mermaid}
+%%| label: fig-flujo-rfc0002-dpop
+%%| fig-cap: "Secuencia completa RFC-0002 en Capas L5–L7: desafío HTTP 428 con nonce persistido, emisión de PolicyGrant con cnf.jkt, verificación DPoP + anti-replay JTI, validación DuckDB AST y sellado AuditEscrow."
+sequenceDiagram
+    autonumber
+    actor H as Operador Humano / Custodio
+    participant C as Cliente SDK / Host MCP
+    participant S as Nodo Soberano OKF
+    participant G as GovernanceStore WAL / 0600
+    participant P as PKI CRLCache + CustodianACL
+    participant E as DuckDB AST Sandbox
+
+    Note over C,S: Paso 1 — Desafio y Adhesion Legal (1 vez por sesion de 15 a 30 min)
+    C->>S: POST /api/query (sin Authorization DPoP)
+    S->>G: SaveNonce (128-bit con TTL)
+    S-->>C: HTTP 428 POLICY_CONSENT_REQUIRED (policy_jcs_sha256, nonce)
+    C->>H: elicitation/create (resumen de politica y proposito DPV)
+    H-->>C: Firma Ed25519 / X.509 QES sobre SHA256(JCS(PolicyAdhesionPayload))
+    C->>S: POST /okf/v1/grants (adhesion, signature, LoA, ephemeral_pub_hex)
+    S->>P: Validar firma JCS, LoA >= required_loa, CRL fail-closed y CustodianACL
+    P-->>S: Autorizado
+    S->>G: ConsumeNonce + SaveGrant (cnf.jkt RFC 7638)
+    S-->>C: HTTP 201 Created (grant_id, cnf.jkt, max_queries)
+
+    Note over C,S: Paso 2 — Consultas 1-RTT Firmadas con Clave Efimera RAM
+    C->>C: Calcular Content-Digest RFC 9530 y JWT DPoP (htm, htu, jti, ath)
+    C->>S: POST /api/query [Authorization: DPoP grant_id, DPoP, Content-Digest]
+    S->>G: VerifyDPoPProof + RecordDPoPJTI + ConsumeGrant
+    S->>E: validate_sql_ast (json_serialize_sql: k>=5, cero I/O externo)
+    E-->>S: Resultado agregado conforme
+    S->>S: actor_pseudonym HMAC-SHA256 + SealAuditEscrow (X25519+HKDF+AES-256-GCM)
+    S->>G: AppendReceiptAndEscrow (cadena prev_receipt_hash)
+    S-->>C: HTTP 200 OK [Header: OKF-Receipt firmado Ed25519, X-OKF-LLM-Context]
+```
+
+Respecto a la infraestructura PKI (`schemas/pki_profiles.yaml`), el verificador `src/domain/pki.go` externaliza anclas de confianza, URLs de emisión, listas CRL, respondedores OCSP y OIDs sin codificar certificados en el código Go. Para **`bo-adsib-ley164`** (`firmadigital.bo` — AGETIC/ADSIB/ATT tras D.S. N.º 5519) indexa `CRLCache` mediante clave compuesta `<profileID>:<issuerCertHash>` evitando colisiones entre las tres generaciones activas (`firmadigital_bo.crl`, `firmadigital_bo2.crl` y `firmadigital_bo3.crl`), soporta los tres endpoints OCSP y verifica los cinco OIDs regulatorios (`1.3.6.1.4.1.41677.1.1` a `.2.3`), conviviendo en el mismo archivo con `bo-ciudadania-digital`, `eu-eidas-qes`, `br-icp-brasil`, `ec-firmaec`, `uy-agesic`, `pe-reniec-dnie`, `orcid-oidc` y `github-oidc` (detalle completo en @apx-rfcs).
+
+### Arquitectura Hexagonal Interna, Estado Operacional, Sandbox AST y `SearchPort` {#sec-diseno-interno}
+
+En su arquitectura interna de software [@cockburn2024], tanto `open-knowledge-format/src` como `datamesh-sdk/bindings/python/datamesh` imponen una dirección estricta de dependencias (`Adaptadores -> Casos de Uso -> Puertos -> Dominio`). En Go existen **11 puertos `inbound`** y **12 puertos `outbound`** (`CatalogDiscoveryPort`, `UnifiedMetadataReaderPort`, `DataProductQueryEnginePort`, `GovernanceStorePort`, `CustodianACLPort`, `LocalSignerPort`, `SearchPort`, entre otros; detallados en el @apx-puertos-mcp). El núcleo `src/domain` permanece 100 % puro sin llamadas a red ni sistema de archivos.
+
+En **Capa L1/L5**, `metadata.db` en SQLite WAL aplica las invariantes obligatorias (`PRAGMA foreign_keys = ON;`, `PRAGMA busy_timeout = 5000;` por conexión y `PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;` en inicialización), separando tablas de caché descartables (`cache_entries`, `dns_cache`, `keys_cache`), tablas de linaje persistente (`executions`, `lineage_sources`, `lineage_transformations`, `artifacts`), gobernanza transaccional RFC-0002 (`node_keys`, `issued_nonces`, `policy_grants`, `used_dpop_jtis`) y auditoría (`audit_events`, `audit_escrow`, `pki_crl_cache`, `pki_revoked_serials`).
+
+En **Capa L7**, el módulo `datamesh/domain/sql_ast.py` delega el parseo al propio compilador de DuckDB mediante `SELECT json_serialize_sql(?)` sobre una conexión en memoria aislada y valida recursivamente cada nodo del AST antes de ejecutar en un trabajador efímero (`READ_ONLY`, `SET enable_external_access = false`, `SET lock_configuration = true`, `memory_limit = '512MB'`, `threads = 1`): únicamente permite sentencias `SELECT` agregadas permitidas sobre vistas autorizadas, exigiendo `HAVING COUNT(DISTINCT subject_id) >= k` (o `COUNT(*) >= k`), y rechazando multi-sentencias, DDL/DML, `ATTACH`, `COPY`, `PIVOT`, `QUALIFY`, `COLUMNS()`, funciones tabla (`read_csv`, `http_get`, `glob`) y `SELECT *` sobre microdatos sin filtro. A su lado, **`SearchPort`** desacopla el indexado BM25/facetado entre adaptadores equivalentes (**Typesense REST HTTP** en Python/TS/Go, **SQLite FTS5** persistido en `metadata.db` e `InMemorySearchAdapter`), aplicando el invariante infranqueable **`L3_INDEXING_PROHIBITED`** que impide indexar metadatos o filas provenientes de nodos `access_layer: L3`.
+
+## Fase de Desarrollo {#sec-fase-desarrollo}
+
+La construcción ejecutó una estrategia *upstream-first* desde la especificación normativa y el núcleo Go hasta los SDKs políglotas y el portal ciudadano. Para ilustrar la simplicidad declarativa lograda en el punto de entrada frente al rigor subyacente de las siete capas, el siguiente fragmento muestra un manifiesto mínimo conforme a `schemas/okf-concept.v0.4.schema.json` y `ns/v0.4.jsonld`:
+
+``` yaml
+---
+type: dcat:Dataset
+title: "Calidad del Aire en Bolivia (PM2.5 y PM10)"
+resource: okf://bolivia/ambiente/air_quality_bolivia
+access_layer: L2
+policy:
+  type: zero_microdata
+  min_group_size: 5
+skos:
+  - https://www.wikidata.org/wiki/Q131123
+contracts:
+  - type: frictionless
+    path: ./datapackage.json
+signatures:
+  - scheme: eddsa-jcs-2022
+    public_key: "did:key:z6Mk..."
+    signature: "..."
+---
+# Definición del Dominio
+Mediciones horarias de material particulado validadas con firma criptográfica e interoperabilidad W3C.
+```
+
+Desde el lado del consumidor, una vez publicado o clonado el *bundle*, el análisis tabular y las consultas gobernadas se invocan mediante una fachada de una sola línea:
+
+``` python
+import datamesh as dm
+df = dm.sql("SELECT estacion, AVG(pm25) AS promedio FROM air_quality:mediciones GROUP BY estacion HAVING COUNT(*) >= 5")
+verdict = dm.validate("./bundles/air_quality_bolivia")
+```
+
+La @tbl-inventario-codigo consolida el tamaño cuantitativo real verificado en la línea base **`v0.4.1`** a través de los tres repositorios desacoplados (\~58,2 KLOC en cuatro lenguajes principales más web).
+
+| Repositorio | Rol en la Arquitectura | Lenguajes / Stack Real Verificado | Escala Verificada |
+|:-----------------|:-----------------|:-----------------|:-----------------|
+| **`open-knowledge-format`** | Especificación normativa (`SPEC.md`, `ns/v0.4.jsonld`, `RFC-0001`, `RFC-0002`, `docs/problemas/01..10`, `schemas/`) + **Núcleo Canónico Go** (`CGO_ENABLED=0`, única dependencia `gopkg.in/yaml.v3`). | Go 1.24 + C-ABI + WebAssembly | **20,122 LOC** en `src/` (**15 paquetes estándar + 1 paquete WASM**); artefactos: `okf`, `libdatamesh.so`, `datamesh.wasm`. |
+| **`datamesh-sdk`** | Runtime analítico embebido, fachada de 1 línea, servidor estándar `ThreadingHTTPServer`, DuckDB AST (`json_serialize_sql`), SQLite WAL, `SearchPort`, MCP `2025-03-26` y *bindings* multi-lenguaje. | Python (`duckdb`, `PyYAML`, `pandas`, `pytz`, `cryptography>=42.0.0`), TypeScript, R, Node CLI | **27,694 LOC** totales (`20,426` Python + `5,289` TypeScript + `1,979` R); **34 ADRs** (`0001`–`0034`) y **37 Casos de Uso**. |
+| **`catalogo-datamesh`** | Portal web federado explorador tipo Obsidian, expositor W3C DCAT JSON-LD (`/catalog.jsonld`, `/.well-known/okf.json`, `llms.txt`) y app de escritorio. | Astro 5.4.2, Electron 35, `@observablehq/plot`, Leaflet | **10,379 LOC** + **24 nodos bolivianos reales** publicados en `knowledge/nodes/`. |
+| **Total Ecosistema** | Plataforma integral federada de datos abiertos y gobernados (`v0.4.1`). | 4 lenguajes (Go, Python, TS, R) + Web | **\~58,195 LOC (\~58.2 KLOC)**. |
+
+: Inventario cuantitativo real del ecosistema desarrollado por repositorio y lenguaje (`v0.4.1`). {#tbl-inventario-codigo}
+
+## Fase de Pruebas {#sec-fase-pruebas}
+
+Conforme a la norma **ISO/IEC/IEEE 29119-1** [@iso29119], la verificación combinó pruebas de **caja blanca** (invariantes de dominio, parsers, álgebra AST, criptografía JCS/Ed25519/HKDF, PKI multi-CA y guardas SSRF/`OE7`) con pruebas de **caja negra** extremo a extremo (CLI `okf`, HTTP `428`/DPoP/`OKF-Receipt`/JSON-LD, servidor MCP `2025-03-26`, C-ABI `.so` y modo sin `.so`, contratos TS y auditoría normativa automatizada del portal). Todas las ejecuciones se corrieron sin caché tras completar la línea base `v0.4.1` (véanse la @tbl-resumen-pruebas y el @apx-pruebas).
+
+| Suite / Artefacto | Comando de Ejecución Verificado | Cobertura Real Observada | Resultado Verificado |
+|:-----------------|:-----------------|:-----------------|:-----------------|
+| **Núcleo Go (`open-knowledge-format`)** | `CCACHE_DISABLE=1 go test -count=1 ./...` | **16 paquetes** (`domain`, `usecases`, `cmd/okf`, `httpserver`, `netguard`, `search`, `manifests`, `engine`, `config`, `cli`, `resolvers`) · **101 funciones `Test*`** | **100 % PASS** (0 fallas; `go.mod` invariante con solo `yaml.v3`). |
+| **SDK Python con C-ABI (`libdatamesh.so`)** | `DATAMESH_LIB_PATH=.../libdatamesh.so pytest bindings/python/tests` | **32 módulos · 195 casos de prueba** (incluye `test_rfc0002_layers_and_grants.py`, `test_v041_hardening.py` y `test_reference_integrity.py`). | **195/195 PASS** en 16.68 s. |
+| **SDK Python Fallback Puro** | `DATAMESH_LIB_PATH=/nonexistent pytest ...` | **13 casos críticos** (RFC-0002, AST DuckDB, SQLite WAL, integridad referencial sin `.so`). | **13/13 PASS** en 4.43 s. |
+| **Bindings TypeScript / WASM** | `npm run build && node --test tests/*.mjs` | **2 suites (`okf_v03.test.mjs`, `search_port.test.mjs`) · 10 pruebas** | **10/10 PASS** (0 fallas). |
+| **Portal Soberano (`catalogo-datamesh`)** | `node scripts/audit-portal.mjs` | **16 verificaciones integrales** sobre los **24 nodos reales** (linter OKF, 6 rutas, neutralidad, UI Obsidian, 137 claves i18n ES/EN, `llms.txt`, `/catalog.jsonld`, `.well-known` v0.4). | **16/16 PASS** (`0` errores, `0` advertencias). |
+
+: Resultados verificados de las suites automatizadas del ecosistema OKF/ODKF v0.4.1. {#tbl-resumen-pruebas}
+
+Adicionalmente, la @tbl-vectores-seguridad documenta la resistencia comprobada frente a siete vectores críticos de ataque propios de arquitecturas *Zero-Trust*.
+
+| Vector de Ataque Probado | Capa OSI / Norma | Mecanismo de Defensa y Evidencia en Pruebas | Comportamiento Verificado |
+|:-----------------|:-----------------|:-----------------|:-----------------|
+| **SSRF a metadatos cloud (`169.254.169.254`, `fe80::1`) y DNS rebinding** | L3–L4 (`OE6`) | `netguard.IsBlockedIP` + `OE6-SAFE-DIAL` (`safedialer_test.go`, `test_security.py`) | **Bloqueado** incluso con `AllowPrivateHosts: true`. |
+| **Evasión de ruta *Zip Slip* / `Path Traversal` (`../../etc/passwd`)** | L2 (`OE7`) | `domain.IsPathWithinRoot` + `ExtractZIPMember` (`test_zip_resource.py`, `test_p0_hardening_v031.py`) | **Bloqueado (`PermissionError` / `OE7-PATH-TRAVERSAL`)**. |
+| **Evasión SQL L2 (`QUALIFY`, `PIVOT`, `COLUMNS()`, `read_csv`, `; DROP`)** | L7 (AST DuckDB) | `validate_sql_ast` + `execute_sql_sandboxed` (`test_v041_hardening.py`) | **Bloqueado (`PolicyViolationError`)**; `enable_external_access=false`. |
+| **Inyección en `@param` y colisión de prefijo `@year` / `@year_id`** | L7 (`Attest`) | `AttestComputation` regex `@<k>\b` + filtro literal (`attest_and_contract_v041_test.go`) | **Rechaza `;`/comentarios; sin colisión de prefijo**. |
+| **Reenvío de `X-OKF-Grant-ID`, replay de `jti` DPoP y replay de `nonce` 428** | L5 (`RFC 9449`) | `verifyDPoPAndConsumeGrant` + `SQLiteGovernanceStore` (`grants_test.go`, `test_rfc0002_layers_and_grants.py`) | **Rechazo `HTTP 401`** ante bare token o replay. |
+| **Exposición de registros `L3` en búsqueda o LLM en la nube** | L5–L7 (`RFC-0002`) | `L3_INDEXING_PROHIBITED` + `okf.context_isolation` (`search_test.go`, `test_rfc0002_layers_and_grants.py`) | **Rechazo `fail-closed` antes de indexar o responder**. |
+| **Fuga de secretos ambientales (`AWS_SECRET_ACCESS_KEY`) en `okf-cli`/`run`** | L7 (`OE7`) | Sanitización estricta de `env` + `env_allowlist` (`test_v041_hardening.py`) | **Secretos aislados fuera del subproceso hijo**. |
+
+: Matriz de resistencia frente a vectores de ataque verificados en pruebas automatizadas. {#tbl-vectores-seguridad}
+
+## Evaluación del Sistema {#sec-evaluacion-sistema}
+
+### Validación Empírica con Casos de Estudio Bolivianos {#sec-validacion-bolivia}
+
+Para comprobar la aplicabilidad real fuera de ejemplos sintéticos, el ecosistema se validó sobre **ocho *bundles* en `open-knowledge-format/bundles/`** —destacando **cuatro casos de estudio FAIR bolivianos canónicos** (`air_quality_bolivia`, `censo_2024_cartografia`, `cndc_despacho_electrico` y `udabol_salud_syndicated`)— junto con **24 nodos federados en `catalogo-datamesh/knowledge/nodes/`** (BCB, INE, cartera bancaria, presupuesto abierto, calidad del aire, GeoBolivia, datos electorales y ministerio público; detallados en el @apx-bundles-fair). Asimismo, los conectores `connectors/ckan` y `connectors/geoserver` demostraron cosecha real automatizada frente a portales CKAN y servicios OGC de Bolivia preservando metadatos nativos en `_extras`.
+
+### Fortalezas y Debilidades del Sistema Construido {#sec-fortalezas-debilidades}
+
+- **Fortalezas verificadas:** (1) costo operativo nulo en capa abierta `L0` y despliegue ligero `L1`–`L2` con Go stdlib y SQLite WAL; (2) autoridad normativa única en Go compilable a CLI nativo, C-ABI `.so` y WebAssembly manteniendo una única dependencia externa; (3) interoperabilidad W3C YAML-LD v0.4 completa con preservación algebraica `W3C + _extras`; (4) defensa en profundidad comprobada por pruebas negativas automatizadas (DPoP, AST DuckDB, `netguard`, `AuditEscrow`, `L3_INDEXING_PROHIBITED`); y (5) compatibilidad nativa con agentes IA vía `llms.txt` y MCP `2025-03-26`.
+- **Debilidades y brechas delimitadas en `v0.4.1`:** (1) la ejecución remota de trabajos *Clean-Room Compute-to-Data* en `L3` (`POST /api/jobs`) y el endpoint HTTP de cómputo atestado `L1` (`POST /api/attest` protegido intencionalmente con `501 L1_ATTEST_NOT_ENABLED`) permanecen en hoja de ruta `v0.5.0`–`v1.0.0`; (2) la validación PKI en vivo con tarjetas criptográficas físicas (PKCS#11 *Jacobitus Total*) y pasarelas OIDC externas requiere homologación en laboratorio con la AGETIC; y (3) la red P2P Kademlia (`RFC-0001`) se mantiene como extensión experimental normativa mientras el descubrimiento activo opera sobre HTTP/Git/`/.well-known/okf.json`.
+
+## Resultados del Desarrollo {#sec-resultados-desarrollo}
+
+La @tbl-trazabilidad-objetivos consolida la trazabilidad integral entre cada Objetivo Específico definido en la @sec-obj-especificos, los requisitos asociados, las capas OSI intervenidas, los módulos construidos y la evidencia verificable obtenida.
+
+| Objetivo Específico | RF / RNF | Capas OSI | Artefactos / Módulos Construidos | Evidencia de Cumplimiento |
+|:--------------|:--------------|:--------------|:--------------|:--------------|
+| **OE-1.** Diagnosticar ecosistema boliviano vs. FAIR/W3C | Diagnóstico base | L3, L6, L7 | Cap. I–II; matriz EIF/Gaia-X/CKAN; 10 problemáticas; 24 nodos `catalogo-datamesh` | `audit-portal.mjs` (24 nodos conformes); @apx-problematicas |
+| **OE-2.** Formalizar especificación OKF/ODKF v0.4.1 y RFC-0002 | RF-03, RF-04, RNF-05, RNF-11 | L5, L6 | `SPEC.md`, `ns/v0.4.jsonld`, `okf-concept.v0.4.schema.json`, `RFC-0001/0002`, `knowledge_export.go` | `w3c_and_shared_test.go`, `knowledge_export_test.go`, `validator_test.go` |
+| **OE-3.** Implementar núcleo canónico Go Hexagonal (`CGO_ENABLED=0`) | RF-05, RF-10..13, RNF-01..08 | L1–L7 | `open-knowledge-format/src/` (16 paquetes), `netguard`, `FileGovernanceStore`, `grants.go`, `pki.go` | `go test ./...` (101 `Test*`, 100 % PASS), compilación `okf`/`.so`/`.wasm` |
+| **OE-4.** Desarrollar runtime políglota (`datamesh-sdk`, DuckDB AST, SearchPort, MCP) | RF-01, RF-02, RF-05..09, RF-14, RNF-06..10 | L1, L4, L5, L7 | `datamesh-sdk/bindings/{python,typescript,r}`, `sql_ast.py`, `sqlite_governance.py`, `SearchPort`, `mcp_server.py` | 195 `pytest` + 13 fallback PASS, 10 `node:test` PASS, `test_reference_integrity.py` |
+| **OE-5.** Desplegar portal federado y app escritorio (`catalogo-datamesh`) | RF-14, RF-15, RNF-10, RNF-12 | L1, L3, L6, L7 | `catalogo-datamesh/src/` (Astro 5.4 + Electron 35), `/catalog.jsonld`, `.well-known/okf.json`, `proxy.ts` | `audit-portal.mjs`: **16/16 PASS** sobre 24 nodos bolivianos |
+| **OE-6.** Validar funcional, criptográfica y económicamente | RNF-01..12 | L1–L7 | 4 *bundles* FAIR bolivianos, evaluación ISO/IEC 25010, análisis IFPUG/COCOMO II/VAN-TIR-RBC | @tbl-vectores-seguridad, @tbl-iso25010 y @sec-cap4 (VAN \> 0, RBC 2,83) |
+
+: Matriz de trazabilidad integral entre objetivos específicos, arquitectura OSI, código y evidencia verificable. {#tbl-trazabilidad-objetivos}
+
+## Cumplimiento de Normas ISO {#sec-normas-iso}
+
+La evaluación técnica de la línea base **`v0.4.1`** frente al modelo de calidad **ISO/IEC 25010:2023** [@iso25010] y las normas complementarias ISO/IEC 27001 [@iso27001], ISO/IEC/IEEE 12207 [@iso12207] e ISO/IEC/IEEE 29119 [@iso29119] se resume en la @tbl-iso25010.
+
+| Norma / Atributo de Calidad | Evidencia Empírica Verificada en `v0.4.1` | Nivel de Cumplimiento |
+|:---------------------|:---------------------|:--------------------------:|
+| **Adecuación Funcional** (ISO/IEC 25010) | 37/37 Casos de Uso cubiertos; conformidad total con reglas `PE1`–`PE5` y `OE1`–`OE8`. | **98 % (Muy Alto)** |
+| **Eficiencia de Desempeño** (ISO/IEC 25010) | Consultas DuckDB cero-copia sobre Parquet/CSV en cliente; HTTP Range RFC 7233; extracción selectiva ZIP; búsqueda FTS5/Typesense. | **95 % (Alto)** |
+| **Compatibilidad e Interoperabilidad** (ISO/IEC 25010) | Traducción biyectiva `W3C + _extras` entre 6 formatos; MCP `2025-03-26`; perfiles PKI Bolivia/eIDAS/ICP-Brasil. | **98 % (Muy Alto)** |
+| **Capacidad de Interacción / Usabilidad** (ISO/IEC 25010) | Fachada de 1 línea en Python/TS/R, CLI auto-documentada, explorador Obsidian bilingüe (137 claves ES/EN verificadas). | **94 % (Alto)** |
+| **Fiabilidad** (ISO/IEC 25010) | SQLite WAL resistente a concurrencia, auto-sanación de caché corrupta, degradación segura y fallo cerrado determinista. | **95 % (Alto)** |
+| **Seguridad** (ISO/IEC 25010 / **ISO/IEC 27001**) | Controles verificados en Capas L2–L7: `netguard` SSRF, `OE7`, `eddsa-jcs-2022`, DPoP RFC 9449, AST SQL, `AuditEscrow`, CRL *fail-closed*. | **99 % (Muy Alto)** |
+| **Mantenibilidad** (ISO/IEC 25010 / **ISO/IEC 12207**) | Arquitectura Hexagonal estricta, **34 ADRs**, pruebas de integridad referencial (`test_reference_integrity.py`) y brechas futuras documentadas. | **97 % (Muy Alto)** |
+| **Flexibilidad y Portabilidad** (ISO/IEC 25010 / **ISO/IEC 29119**) | Núcleo Go con 1 dependencia externa (`yaml.v3`), compilación nativa + C-ABI + WASM; 100 % de suites automatizadas aprobadas. | **98 % (Muy Alto)** |
+
+: Evaluación de conformidad frente a ISO/IEC 25010:2023 y normas complementarias ISO/IEC. {#tbl-iso25010}
+
+## Conclusiones del Capítulo {#sec-conclusiones-cap3}
+
+El recorrido ingenieril desde las diez problemáticas reales hasta la línea base **`v0.4.1`** demuestra la solidez práctica y la coherencia interna de la arquitectura **OKF/ODKF**. Al articular la estratificación técnica en siete capas OSI (ISO/IEC 7498-1) de manera ortogonal a las cuatro capas de gobernanza `RFC-0002` (`L0`–`L3`), se alcanzó una separación limpia entre persistencia inmutable (`L1`–`L2`), federación segura anti-SSRF (`L3`–`L4`), sesiones DPoP/PKI *fail-closed* (`L5`), semántica W3C + cifrado de auditoría (`L6`) y analítica AST embebida, búsqueda y protocolo MCP (`L7`). Con 100 % de pruebas automatizadas aprobadas en Go, Python, TypeScript y el portal web, el ecosistema queda técnicamente validado para sustentar la evaluación económica y financiera desarrollada en el @sec-cap4.

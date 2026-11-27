@@ -1,0 +1,14 @@
+# Catálogo Consolidado de Casos de Uso (`CU-01` a `CU-37`) {#apx-casos-uso}
+
+Resumen agrupado de los **37 Casos de Uso** documentados en `datamesh-sdk/docs/reference/CASOS_DE_USO.md` y verificados automáticamente por la suite de integridad referencial `test_reference_integrity.py` *(nota de auditoría documental: en el documento fuente `CASOS_DE_USO.md` existía una duplicación tipográfica de etiqueta en `CU-07`, sistematizada aquí sin omisiones por rango funcional)*. La @tbl-apx-cu clasifica cada bloque funcional respecto a su capa OSI principal de ejecución.
+
+| Rango | Dominio Funcional | Casos de Uso Principales | Capa OSI Principal |
+|:---|:---|:---|:---:|
+| **`CU-01`–`CU-04`** | Descubrimiento y Lectura Base | Descubrir catálogos `llms.txt`/`.well-known`, obtener `DataProduct`, leer DataFrame en 1 línea, validar conformidad `PE1–PE5`/`OE1–OE8`. | L3, L6, L7 |
+| **`CU-05`–`CU-10`** | Motor SQL, Caché y ZIP | Consultar vía DuckDB por tríada, lectura selectiva ZIP `#fragment`, resolución remoto-primero con caché SQLite WAL, auto-sanación de archivos corruptos. | L1, L2, L4, L7 |
+| **`CU-11`–`CU-18`** | Semántica, Linaje y Portales | Cosecha CKAN v3 / GeoServer OGC, correspondencias `ValueLabel -> SKOS`, *joins* inter-dataset con *fail-fast*, linaje `PROV-O` `@track_lineage`, grafos upstream/downstream. | L6, L7 |
+| **`CU-19`–`CU-26`** | Criptografía, Políticas y Traducción | Traducción biyectiva `W3C + _extras`, publicación multiplataforma, verificación `eddsa-jcs-2022` ortogonal, compilador ODRL/DPV `zero_microdata`, vistas seguras DuckDB. | L5, L6, L7 |
+| **`CU-27`–`CU-33`** | Federación Soberana y Contratos | DNS Soberano `<ds>.<res>@<cat>`, `diff` SemVer y `AttestComputation`, despacho `okf-cli`/`openapi`/`sparql`, `run` con `OKF_PROVENANCE_OUT`. | L3, L5, L7 |
+| **`CU-34`–`CU-37`** | Protocolo Agéntico, RFC-0002 y Búsqueda | Servidor MCP `2025-03-26`, flujo `428 -> /okf/v1/grants -> DPoP -> OKF-Receipt`, puente `--via` de traducción externa, búsqueda facetada `SearchPort` (Typesense/FTS5) sin indexar `L3`. | L5, L6, L7 |
+
+: Resumen arquitectónico de los 37 casos de uso del ecosistema OKF/DataMesh. {#tbl-apx-cu}

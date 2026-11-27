@@ -1,0 +1,143 @@
+# GENERALIDADES {#sec-cap1}
+
+## Introducción {#sec-introduccion}
+
+En cualquier universidad, municipio, entidad reguladora o centro de investigación, tomar buenas decisiones depende de contar con datos confiables, oportunos y fáciles de entender. Sin embargo, cuando una persona intenta combinar información pública de diferentes instituciones bolivianas —por ejemplo, cruzar mediciones de calidad del aire en La Paz con mapas censales de población o series de despacho eléctrico— suele encontrarse con archivos sueltos que no explican qué significa cada columna, páginas web diseñadas únicamente para leerse en pantalla o documentos estáticos imposibles de verificar si fueron alterados después de su publicación [@dehghani2022].
+
+El presente Proyecto de Grado aborda ese problema desde su raíz y presenta el diseño e implementación del **Formato de Conocimiento Abierto Federado Orientado a Datos** (*Open Knowledge Format / Open Data Knowledge Format*, **OKF/ODKF v0.4.1**). En términos sencillos, **OKF/ODKF** funciona como una *ficha técnica y carpeta portátil estandarizada*: en lugar de publicar una tabla aislada sin contexto, cada conjunto de datos viaja acompañado de su explicación en lenguaje humano, la definición exacta de cada campo, sus fuentes de origen, las reglas legales que restringen o autorizan su uso y un sello digital que permite comprobar matemáticamente que nadie modificó la información ni ocultó quién la produjo.
+
+A diferencia de las grandes plataformas industriales creadas en Europa —como Gaia-X o los Espacios de Datos Internacionales [@idsa2022; @gaiax2022]—, que exigen servidores costosos encendidos las 24 horas y equipos especializados de mantenimiento [@aslam2026], la solución propuesta permite que cada entidad siga siendo dueña de sus archivos con una inversión mínima. Para lograrlo, el ecosistema construido articula tres piezas independientes que trabajan en conjunto:
+
+1.  **Una especificación normativa y núcleo verificador portátil (`open-knowledge-format`):** define las reglas del formato en archivos de texto universales y provee una herramienta ligera que valida estructura, privacidad y sellos digitales sin requerir licencias ni servidores complejos.
+2.  **Una caja de herramientas analítica para equipos comunes (`datamesh-sdk`):** permite que investigadores, analistas y programas informáticos abran conjuntos de datos con una sola instrucción sencilla, realicen búsquedas rápidas y consulten tablas desde su propia computadora —o a través de asistentes de Inteligencia Artificial (IA) supervisados— sin exponer registros personales ni confidenciales.
+3.  **Un portal web y aplicación de escritorio federada (`catalogo-datamesh`):** reúne y organiza 24 nodos reales de información boliviana para demostrar que distintas instituciones pueden conectarse mediante un catálogo compartido sin entregar el control físico de sus servidores.
+
+Mientras el presente capítulo, el Marco Teórico (@sec-cap2), el Análisis Económico (@sec-cap4) y las Conclusiones (@sec-cap5) están redactados en un lenguaje accesible para lectores de perfil interdisciplinario, el **Capítulo III (@sec-cap3)** documenta con todo el rigor de la Ingeniería de Sistemas cómo evolucionó el proyecto desde diez problemas reales hasta su arquitectura técnica por capas y su validación empírica. Asimismo, los anexos (@apx-especificacion a @apx-glosario) recogen la especificación oficial, las referencias normativas y el glosario de términos.
+
+## Antecedentes {#sec-antecedentes}
+
+El ecosistema OKF/ODKF responde tanto a la evolución institucional y regulatoria del gobierno digital en Bolivia como a la experiencia acumulada en estándares internacionales de intercambio de datos.
+
+### Antecedentes Institucionales {#sec-ant-institucionales}
+
+Durante la última década, el Estado Plurinacional de Bolivia construyó una base normativa sólida para modernizar sus instituciones públicas y reducir la dependencia tecnológica. El punto de partida fue la creación de la **Agencia de Gobierno Electrónico y Tecnologías de Información y Comunicación (AGETIC)** mediante el Decreto Supremo N.º 2514 del 9 de septiembre de 2015 [@ds2514], otorgándole la misión de definir estándares nacionales de interoperabilidad, ciudadanía digital, simplificación de trámites y seguridad informática [@agetic2018].
+
+Sobre esa base, el Decreto Supremo N.º 3251 de 2017 [@ds3251] aprobó los planes nacionales de Gobierno Electrónico (PIGE) y de Software Libre y Estándares Abiertos (PISLEA), instruyendo que los sistemas públicos eviten quedar atados a proveedores únicos. Al año siguiente, el Decreto Supremo N.º 3525 [@ds3525] y la Resolución Ministerial N.º 153/18 [@rm153_2018] establecieron la Plataforma de Interoperabilidad del Estado y las reglas de adhesión técnica para el intercambio formal de servicios entre entidades públicas.
+
+Entre 2025 y 2026 este marco dio un nuevo salto normativo. El Decreto Supremo N.º 5340 de febrero de 2025 [@ds5340] dispuso la creación del portal único estatal `www.gob.bo` incorporando explícitamente módulos de "Datos abiertos del Estado" y "Observatorios de información". Poco después se aprobaron la Agenda Digital 2030 mediante el Decreto Supremo N.º 5367 [@ds5367], la extensión del PIGE 2025–2028 hacia gobiernos autónomos y universidades públicas sin recursos adicionales del Tesoro General mediante el Decreto Supremo N.º 5468 [@ds5468], y el Decreto Supremo N.º 5519 del 13 de enero de 2026 [@ds5519], que transfiere a la AGETIC la gestión nacional de la infraestructura de Firma Digital (`firmadigital.bo`), articulando la Ley N.º 164 de Telecomunicaciones y Firma Digital [@ley164] con la Ley N.º 1080 de Ciudadanía Digital [@ley1080].
+
+En paralelo, instituciones bolivianas estratégicas producen diariamente valiosa información operativa. Por citar ejemplos representativos: la Agencia Nacional de Hidrocarburos (ANH) coordina el sistema B-SISA en más de 548 estaciones de servicio; el Instituto Nacional de Estadística (INE) resguarda censos y encuestas bajo estricta reserva estadística [@ley1405]; y organismos como el Banco Central de Bolivia (BCB), el Ministerio de Economía y Finanzas Públicas (MEFP) y el Comité Nacional de Despacho de Carga (CNDC) mantienen registros económicos y energéticos fundamentales. Sin embargo, cuando esos datos salen hacia el ámbito académico, periodístico o municipal, suelen llegar como tablas aisladas sin contexto común ni protección matemática verificable frente a reidentificación individual [@sweeney2002].
+
+### Antecedentes Temáticos {#sec-ant-tematicos}
+
+La revisión de iniciativas previas en ingeniería de datos y gobierno abierto revela tres antecedentes directos que orientaron esta investigación:
+
+1.  **Brecha entre el intercambio institucional cerrado y la apertura analítica:** si bien la interoperabilidad estatal bajo la Resolución Ministerial N.º 153/18 permite consultas puntuales entre sistemas públicos, no resuelve la publicación segura de series completas ni conjuntos reutilizables para universidades, municipios y ciudadanía. De igual modo, aunque la guía nacional de datos abiertos [@agetic2018] recomienda usar tablas abiertas en lugar de archivos PDF, en la práctica las tablas difundidas no conservan su diccionario de columnas ni permiten comprobar su autoría una vez descargadas.
+2.  **Fragilidad de los catálogos centralizados y pérdida de contexto:** estudios recientes sobre ecosistemas distribuidos demuestran que obligar a todas las organizaciones a mantener un único catálogo central genera cuellos de botella, desactualización constante y discrepancias difíciles de reconciliar entre fuentes [@ma2025; @dolhopolov2024]. Además, investigaciones en economías emergentes evidencian que las barreras técnicas y de confianza frenan la compartición interinstitucional cuando se exige infraestructura compleja [@aslam2026].
+3.  **Convergencia entre paquetes livianos y asistentes de Inteligencia Artificial:** a nivel internacional, los consorcios europeos desarrollaron modelos robustos pero costosos [@idsa2022; @gaiax2022], mientras la comunidad web impulsó soluciones más livianas como paquetes tabulares estáticos [@frictionless2024], índices legibles por modelos de lenguaje como `llms.txt` [@howard2024], herramientas analíticas locales sin servidor dedicado [@raasveldt2019] y protocolos estándar para conectar sistemas de IA con fuentes reales de forma controlada [@mcp2025]. La oportunidad identificada consiste en unir la sencillez económica del texto abierto con reglas verificables de privacidad y firma digital.
+
+## Planteamiento del Problema {#sec-problema}
+
+La dificultad para compartir, entender y verificar datos entre instituciones bolivianas no es únicamente un asunto informático: retrasa la investigación científica, debilita la fiscalización ciudadana y encarece innecesariamente los proyectos de modernización estatal y universitaria. Hoy las organizaciones se ven atrapadas entre la publicación artesanal (archivos dispersos y poco documentados) y la contratación de plataformas corporativas pesadas que no se ajustan a la realidad presupuestaria local.
+
+Este diagnóstico se resume en cuatro problemas concretos:
+
+1.  **Pérdida de significado al mover los datos:** cada portal o sistema utiliza formatos distintos. Al exportar información de un sitio a otro se pierden las descripciones de los campos, las unidades de medida y el historial de quién recopiló el dato.
+2.  **Imposibilidad de verificar origen y mayor riesgo de error con Inteligencia Artificial:** una vez descargada una tabla de internet, resulta casi imposible saber si fue alterada o con qué metodología se calculó. Cuando un asistente de Inteligencia Artificial lee tablas sin contexto ni reglas claras, tiende a inventar interpretaciones erróneas o mezclar cifras incompatibles.
+3.  **Falta de equilibrio entre apertura y privacidad:** muchas instituciones dudan en publicar estadísticas útiles por temor a filtrar información personal o incumplir la reserva estadística [@ley1405], ya que carecen de un mecanismo sencillo para distinguir qué información es libre, cuál admite únicamente resúmenes estadísticos seguros y cuál requiere autorización legal explícita.
+4.  **Costos prohibitivos de soluciones extranjeras:** desplegar y mantener plataformas pesadas en la nube supera fácilmente los veinte mil dólares anuales por entidad, monto inviable para gobiernos municipales, centros de estudio o facultades universitarias.
+
+## Sistematización del Problema {#sec-sistematizacion}
+
+### Problema General {#sec-problema-general}
+
+> ¿Cómo diseñar e implementar un formato abierto y federado de conocimiento orientado a datos (**OKF/ODKF v0.4.1**) junto con sus herramientas de software de referencia, de modo que cualquier entidad pueda publicar, documentar, proteger y compartir información confiable a bajo costo, garantizando comprensión inequívoca tanto para personas como para sistemas analíticos y agentes de Inteligencia Artificial en el contexto boliviano?
+
+### Problemas Específicos {#sec-problemas-especificos}
+
+1.  ¿Qué brechas técnicas, normativas y de organización impiden actualmente reutilizar e interconectar de forma confiable los datos publicados en Bolivia frente a los principios internacionales de datos localizables, accesibles, interoperables y reutilizables (FAIR)?
+2.  ¿Cómo estructurar un formato basado en documentos sencillos de texto que funcione como puente sin pérdida de información entre distintos catálogos y estándares internacionales?
+3.  ¿Cómo organizar distintos niveles de acceso —desde datos abiertos gratuitos hasta estadísticas protegidas y registros confidenciales— combinando privacidad estadística, firma digital nacional y control real de auditoría sin entorpecer el trabajo diario del investigador?
+4.  ¿Cómo construir una plataforma modular y portable que funcione incluso en computadoras convencionales y con conectividad intermitente, impidiendo fugas de datos privados hacia asistentes externos de Inteligencia Artificial?
+5.  ¿Qué nivel de calidad técnica, seguridad comprobada y rentabilidad económica alcanza la solución propuesta frente a las plataformas tradicionales en la nube?
+
+## Objetivos {#sec-objetivos}
+
+### Objetivo General {#sec-obj-general}
+
+Diseñar e implementar la especificación del **Formato de Conocimiento Abierto Federado Orientado a Datos (OKF/ODKF v0.4.1)** junto con su ecosistema de software de referencia —compuesto por su núcleo normativo portable, su caja de herramientas analítica multi-lenguaje y su portal web federado—, con el fin de garantizar interoperabilidad semántica, verificación criptográfica por niveles y consumo seguro de datos para investigadores, instituciones públicas y agentes de Inteligencia Artificial en Bolivia.
+
+### Objetivos Específicos {#sec-obj-especificos}
+
+1.  **Diagnosticar y caracterizar** las limitaciones actuales de publicación, documentación y control de acceso en ecosistemas de datos de Bolivia frente a los principios FAIR y las normas internacionales vigentes.
+2.  **Formalizar la especificación normativa OKF/ODKF v0.4.1** y sus anexos técnicos de direccionamiento, traducción sin pérdida entre estándares y acceso por niveles de seguridad (`L0` a `L3`).
+3.  **Implementar el núcleo verificador portable** encargado de validar manifiestos, hacer cumplir reglas de privacidad, comprobar firmas digitales y operar sin dependencias externas costosas.
+4.  **Desarrollar la caja de herramientas analítica multi-lenguaje (`datamesh-sdk`)** con una interfaz sencilla de usar, motor local de consultas estadísticas protegidas, buscador de contenido y pasarela segura para agentes de Inteligencia Artificial.
+5.  **Desplegar el portal federado (`catalogo-datamesh`)** con nodos bolivianos reales que demuestren descubrimiento automático entre catálogos independientes y respeto estricto de los niveles de acceso.
+6.  **Validar integralmente la solución** mediante pruebas automatizadas funcionales y de seguridad, casos de estudio con datos bolivianos, evaluación bajo normas de calidad ISO/IEC y análisis financiero de rentabilidad.
+
+## Justificación {#sec-justificacion}
+
+### Justificación Ingenieril y Arquitectónica {#sec-just-ingenieril}
+
+El sistema aplica una separación clara entre la *regla normativa* (quién puede consultar qué dato, bajo qué condición y con qué sello de autenticidad) y las *herramientas operativas* (cómo se lee un archivo, dónde se almacena o qué motor estadístico procesa los números). Gracias a esta arquitectura modular —conocida en ingeniería como *Arquitectura Hexagonal* [@cockburn2024]—, las instituciones no quedan atadas a ningún proveedor comercial ni pierden sus históricos si en el futuro cambian de tecnología de almacenamiento o de buscador.
+
+### Justificación Económica {#sec-just-economica}
+
+Para municipios, universidades públicas y entidades estatales bolivianas con presupuestos ajustados [@ds5468], resulta inviable contratar infraestructuras complejas en la nube por más de \$20.000 USD anuales. El modelo diseñado permite publicar datos abiertos (`L0`) prácticamente a costo cero de servidor utilizando repositorios estándar, y mantener nodos analíticos gobernados en infraestructura mínima con un ahorro superior al **80 %** anual, tal como se demuestra financieramente en el @sec-cap4.
+
+### Justificación Social e Institucional {#sec-just-social}
+
+Contar con datos verificables respalda directamente el derecho constitucional de acceso a la información y el control social ciudadano [@cpe2009; @ley341]. Universidades, periodistas y observatorios cívicos pueden corroborar que una cifra pública no fue adulterada, mientras que las instituciones custodias cumplen la Ley N.º 1405 [@ley1405] protegiendo los datos individuales mediante reglas automáticas de anonimización estadística.
+
+### Justificación Metodológica {#sec-just-metodologica}
+
+Construir simultáneamente un estándar documental y software operativo requiere una metodología que valide tanto la coherencia de las reglas como su funcionamiento real. Por ello se emplea la Metodología de Investigación en Ciencia del Diseño (DSRM) [@peffers2007] acoplada a cuatro fases prácticas de ingeniería y un registro transparente de decisiones arquitectónicas, asegurando reproducibilidad académica completa.
+
+### Justificación Teórica {#sec-just-teorica}
+
+El trabajo integra en un solo marco coherente cuatro aportes conceptuales normalmente tratados por separado: vocabularios estandarizados de la Web Semántica, distinción explícita entre *quién firma un archivo* y *cuánto respaldo científico merece*, traducción matemática reversible sin pérdida de atributos entre catálogos distintos, y ordenamiento claro de la arquitectura técnica en siete niveles complementarios.
+
+### Justificación Técnica {#sec-just-tecnica}
+
+Considerando que muchas regiones bolivianas enfrentan conexiones intermitentes o restricciones de ancho de banda, el diseño privilegia la lectura parcial inteligente de archivos grandes —descargando únicamente las columnas o fragmentos necesarios—, caché local persistente y validación estructural de consultas estadísticas antes de ejecutarlas. Todo ello funciona sobre hardware cotidiano sin exigir centros de datos dedicados.
+
+## Metodología {#sec-metodologia}
+
+La investigación es de tipo **aplicado y tecnológico-constructivo**, combinando análisis cualitativo (revisión legal, estándares internacionales y modelado de necesidades institucionales) con evaluación cuantitativa rigurosa (medición de código, cobertura de pruebas, resistencia ante ataques informáticos e indicadores financieros).
+
+Como guía científica general se sigue la **Metodología de Investigación en Ciencia del Diseño (DSRM)** [@peffers2007], que concibe los artefactos tecnológicos como conocimiento validado cuando resuelven problemas reales relevantes y demuestran utilidad comprobable [@hevner2004; @march1995]. Para llevarla al terreno práctico del desarrollo de software, las seis etapas de DSRM se ejecutaron a través de **cuatro fases de ingeniería** detalladas en el @sec-cap3:
+
+1.  **Análisis y Especificación:** estudio de diez problemáticas reales en el intercambio de datos, definición de requerimientos, actores y casos de uso.
+2.  **Diseño Arquitectónico:** organización del sistema en capas técnicas comprensibles y mecanismos de control de acceso compatibles con la normativa boliviana.
+3.  **Desarrollo Incremental:** construcción y verificación independiente de la especificación, el núcleo portátil, las herramientas analíticas y el portal web.
+4.  **Pruebas y Validación:** verificación automatizada integral, ensayo con casos bolivianos reales, evaluación bajo normas de calidad ISO/IEC y cálculo económico completo.
+
+## Fuentes de Información {#sec-fuentes}
+
+### Fuentes Primarias {#sec-fuentes-primarias}
+
+- Documentación normativa y especificaciones oficiales del proyecto en el repositorio matriz `open-knowledge-format` (`SPEC.md`, RFC-0001, RFC-0002, catálogo de diez problemáticas y esquemas JSON/JSON-LD).
+- Código fuente y registros de ejecución de pruebas automatizadas del núcleo en Go, los adaptadores multi-lenguaje (`datamesh-sdk`) y el portal `catalogo-datamesh`, junto con conjuntos reales de datos públicos bolivianos (calidad del aire, cartografía censal, despacho eléctrico y datos académicos de salud).
+- Estándares abiertos publicados por el W3C (DCAT, YAML-LD, SKOS, PROV-O, ODRL, DPV), el IETF (RFCs técnicos de seguridad e identidad), las normas internacionales ISO/IEC y el protocolo MCP para agentes de IA.
+
+### Fuentes Secundarias {#sec-fuentes-secundarias}
+
+- Literatura académica arbitrada sobre mallas de datos (*Data Mesh*), contratos de datos, arquitectura de software, privacidad estadística, ciencia del diseño y evaluación económica de proyectos [@dehghani2022; @sanderson2025; @sweeney2002; @boehm2000; @sapag2014].
+- Legislación boliviana vigente al 2026: Constitución Política del Estado [@cpe2009], Leyes N.º 164, 341, 1080 y 1405, Decretos Supremos N.º 1793 a N.º 5519 y documentos oficiales de la AGETIC y `firmadigital.bo`.
+
+## Límites y Alcances {#sec-limites-alcances}
+
+### Límites {#sec-limites}
+
+Para mantener honestidad científica entre lo efectivamente construido en la versión **v0.4.1** y las metas proyectadas a futuro, se establecen tres fronteras claras:
+
+1.  **Capacidades operativas en v0.4.1 frente a versiones futuras (`v0.5.0`–`v1.0.0`):** la versión entregada implementa y valida íntegramente el formato de documentos, las reglas de validación, la traducción sin pérdida entre estándares, las firmas digitales, los permisos por capas, el análisis estadístico seguro local, el buscador de contenidos y el portal web con 24 nodos. Quedan proyectados para fases posteriores —explícitamente protegidos para no operar sin supervisión— la ejecución remota de trabajos en contenedores completamente aislados para datos nominales reservados (`L3`), conectores directos hacia bases de datos empresariales comerciales y la homologación en vivo con tarjetas criptográficas físicas institucionales.
+2.  **Uso voluntario y autonomía de custodios:** la herramienta automatiza la verificación matemática y el cumplimiento de políticas técnicas, pero no reemplaza las decisiones legales ni administrativas de cada entidad sobre qué información es pública o reservada.
+3.  **Infraestructura física propia de cada entidad:** el proyecto provee el formato y el software abierto sin costo de licencias; cada organización decide dónde alojar sus archivos (repositorios gratuitos, servidores institucionales o almacenamiento propio).
+
+### Alcances {#sec-alcances}
+
+- **Alcance Temático:** abarca el diseño de un estándar abierto de conocimiento orientado a datos (`OKF/ODKF v0.4.1`), su motor portátil, sus herramientas analíticas y de búsqueda, su integración segura con asistentes de Inteligencia Artificial y un catálogo federado funcional.
+- **Alcance Espacial:** parametrizado prioritariamente para el contexto institucional, normativo y de conectividad de Bolivia (incluyendo perfiles para Firma Digital nacional y Ciudadanía Digital junto con 24 nodos de prueba del país), pero diseñado con estándares abiertos reutilizables en cualquier país de la región y Europa.
+- **Alcance Temporal:** comprende el análisis de la evolución normativa boliviana desde 2015 hasta enero de 2026 y la construcción, prueba y evaluación integral del ecosistema hasta la versión consolidada **v0.4.1** en noviembre de 2026.
